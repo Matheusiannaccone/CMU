@@ -1,4 +1,4 @@
-import { app } from "./app.js";
+import { app, isDev, isProd, isLocalhost } from "./app.js";
 import {
   getAnalytics,
   isSupported,
@@ -7,13 +7,13 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-analytics.js";
 
 const CONSENT_KEY = "cmu_analytics_consent";
-const PRODUCTION_HOST = "calculadora-medias-universitarias.vercel.app";
+const isVercel = window.location.hostname.endsWith(".vercel.app") && !isProd;
 
 let analyticsPromise = null;
 let analyticsInstance = null;
 
-function isProductionHost() {
-  return window.location.hostname === PRODUCTION_HOST;
+function isAnalyticsAllowed() {
+  return (isProd || (isDev && (isLocalhost || isVercel)));
 }
 
 function readConsent() {
@@ -25,7 +25,7 @@ function readConsent() {
 }
 
 async function getAnalyticsInstance() {
-  if (!isProductionHost() || readConsent() !== "granted") {
+  if (!isAnalyticsAllowed() || readConsent() !== "granted") {
     return null;
   }
 
@@ -57,7 +57,7 @@ export async function trackEvent(eventName, eventParams = {}) {
   if (
     typeof eventName !== "string" ||
     !eventName ||
-    !isProductionHost() ||
+    !isAnalyticsAllowed() ||
     readConsent() !== "granted"
   ) {
     return;
@@ -98,7 +98,7 @@ function ensureStylesheet() {
 }
 
 function showAnalyticsPreferences() {
-  if (!isProductionHost()) {
+  if (!isAnalyticsAllowed()) {
     return;
   }
 
@@ -163,7 +163,7 @@ function showAnalyticsPreferences() {
 }
 
 function initializeAnalytics() {
-  if (!isProductionHost()) {
+  if (!isAnalyticsAllowed()) {
     return;
   }
 
