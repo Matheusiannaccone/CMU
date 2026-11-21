@@ -233,6 +233,10 @@
         <li>proteger o serviço contra abuso e solicitações suspeitas;</li>
         <li>manter o funcionamento técnico e a segurança da aplicação;</li>
         <li>
+          medir a audiência e compreender, de forma agregada, como as páginas e
+          funcionalidades do CMU são utilizadas;
+        </li>
+        <li>
           viabilizar publicidade quando esse recurso estiver disponível e
           habilitado.
         </li>
@@ -280,6 +284,17 @@
         O token gerado pelo reCAPTCHA é enviado para verificação pelo Google, que
         retorna informações utilizadas pelo CMU para avaliar a validade da
         solicitação e possíveis sinais de abuso.
+      </p>
+
+      <p>
+        <strong>Google Analytics para Firebase:</strong>
+        utilizado para medir a audiência do CMU e compreender quais páginas e
+        funcionalidades são utilizadas. A coleta analítica só é iniciada após
+        o visitante aceitar essa opção no aviso exibido pelo site. O CMU não
+        envia diretamente ao Analytics nomes, e-mails, senhas, notas ou conteúdo
+        acadêmico.
+        Consulte também a
+        <a href="https://policies.google.com/privacy?hl=pt-BR" target="_blank" rel="noopener noreferrer">Política de Privacidade do Google</a>.
       </p>
 
       <p>
@@ -363,6 +378,19 @@
         <strong>Preferências:</strong>
         o CMU pode armazenar localmente preferências de interface, como tema e
         modo claro ou escuro, para reaplicá-las em visitas futuras.
+      </p>
+
+      <p>
+        <strong>Análise de uso:</strong>
+        se o visitante aceitar a análise, o Firebase Analytics/Google Analytics
+        poderá utilizar cookies e identificadores técnicos do navegador para
+        medir visualizações de páginas e interações com funcionalidades. A
+        preferência fica armazenada localmente e pode ser alterada ou revogada
+        a qualquer momento pelo botão abaixo.
+      </p>
+
+      <p>
+        <button type="button" id="analyticsPreferencesBtn">Gerenciar preferência de análise</button>
       </p>
 
       <p>
@@ -518,6 +546,7 @@
 
   <script type="module" src="js/theme.js"></script>
   <script type="module" src="js/script.js"></script>
+  <script type="module" src="/firebase/analytics.js"></script>
 
 </body>
 </html>
