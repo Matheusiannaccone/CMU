@@ -8,6 +8,8 @@
   align-items: center;
   gap: 1.25rem;
   width: min(760px, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
   margin-inline: auto;
   padding: 1rem 1.15rem;
   border: 1px solid GrayText;
@@ -58,10 +60,26 @@
   cursor: pointer;
 }
 
-.cmu-analytics-banner__actions button[data-analytics-consent="granted"] {
+.cmu-analytics-banner__actions button[data-analytics-toggle] {
   border-color: #294a91;
   background: #294a91;
   color: #fff;
+}
+
+.cmu-analytics-preferences {
+  display: block;
+  margin: 0.5rem auto;
+  padding: 0.25rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.cmu-analytics-preferences[hidden] {
+  display: none;
 }
 
 .cmu-analytics-banner__actions button:focus-visible {
