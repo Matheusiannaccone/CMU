@@ -6,6 +6,7 @@ import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebase
 import { doc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { executeRecaptcha } from "./recaptcha.js";
+import { trackEvent } from "../firebase/analytics.js";
 
 const registerBtn = document.getElementById("registerBtn");
 const cadastroForm = document.getElementById("cadastroForm");
@@ -127,6 +128,7 @@ cadastroForm.addEventListener("submit", async (event) => {
       mediaMinima: "5",
     });
 
+    await trackEvent("sign_up", { method: "email" });
     msg.textContent = "Cadastro realizado com sucesso!";
     msg.dataset.state = "success";
 

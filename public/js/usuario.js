@@ -12,6 +12,7 @@ import {
   getDoc,
   setDoc
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { trackEvent } from "../firebase/analytics.js";
 
 const usuarioNomeInfo = document.getElementById("usuarioNomeInfo");
 const nomeUsuario = document.getElementById("nomeUsuario");
@@ -145,6 +146,7 @@ userForm.addEventListener("submit", async (event) => {
 
     await setDoc(userRef, payload, { merge: true });
     usuarioNomeInfo.textContent = payload.nome;
+    void trackEvent("update_profile");
     mostrarStatusPerfil("Informações atualizadas com sucesso!");
   } catch (err) {
     console.error("Erro ao atualizar dados:", err);

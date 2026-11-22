@@ -4,6 +4,7 @@ import { functions } from "../firebase/functions.js";
 import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { executeRecaptcha } from "./recaptcha.js";
+import { trackEvent } from "../firebase/analytics.js";
 
 const emailInput = document.getElementById("email");
 const passwordInput = document.getElementById("password");
@@ -34,6 +35,7 @@ loginForm.addEventListener("submit", async (event) => {
     await verifyRecaptcha({ token, action: 'login' });
 
     await signInWithEmailAndPassword(auth, email, password);
+    await trackEvent("login", { method: "email" });
     message.textContent = "Login realizado com sucesso!";
     message.dataset.state = "success";
 

@@ -9,6 +9,7 @@ import {
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { getSemesterIdForSave } from "./carregarSemestres.js";
+import { trackEvent } from "../firebase/analytics.js";
 import {
   MateriaValidationError,
   validateMateriaElement
@@ -115,6 +116,7 @@ async function salvarNotas() {
       });
     }
 
+    void trackEvent("save_grades");
     alert("Notas e média geral salvas com sucesso.");
   } catch (err) {
     console.error("Erro ao salvar notas:", err);

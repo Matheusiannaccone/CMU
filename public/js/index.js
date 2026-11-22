@@ -10,6 +10,7 @@ import {
 } from "../firestore/carregarSemestres.js";
 import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
+import { trackEvent } from "../firebase/analytics.js";
 
 let msgTimeout = null;
 
@@ -30,7 +31,10 @@ if (removerMateriaBtn) {
   removerMateriaBtn.addEventListener("click", removerMateria);
 }
 if (calcularAFBtn) {
-  calcularAFBtn.addEventListener("click", calcularAF);
+  calcularAFBtn.addEventListener("click", async () => {
+    await calcularAF();
+    void trackEvent("calculate_af");
+  });
 }
 
 // ---------------- AUTH STATE ----------------
