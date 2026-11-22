@@ -5,8 +5,8 @@ import { functions } from "../firebase/functions.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { doc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { executeRecaptcha } from "./recaptcha.js";
-import { trackAuthFormStart, trackEvent } from "../firebase/analytics.js";
+import { verifyRecaptchaAttempt } from "./recaptcha.js";
+import { trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 
 const registerBtn = document.getElementById("registerBtn");
 const cadastroForm = document.getElementById("cadastroForm");
@@ -120,11 +120,8 @@ cadastroForm.addEventListener("submit", async (event) => {
   let failureStage;
 
   try {
-    const token = await executeRecaptcha(SITE_KEY, "signup");
-
     const verifyRecaptcha = httpsCallable(functions, 'verifyRecaptcha');
-
-    await verifyRecaptcha({ token, action: 'signup' });
+    await verifyRecaptchaAttempt(SITE_KEY, "signup", verifyRecaptcha);
   
     failureStage = "account_creation";
     const cred = await createUserWithEmailAndPassword(auth, email, senha);
@@ -149,7 +146,10 @@ cadastroForm.addEventListener("submit", async (event) => {
     }, 1500);
 
   } catch (error) {
-    if (failureStage) void trackEvent("sign_up_failure", { failure_stage: failureStage });
+    if (failureStage) {
+      void trackEvent("sign_up_failure", { failure_stage: failureStage });
+      trackOperationFailure("signup", error);
+    }
     msg.textContent = error.message;
     msg.dataset.state = "error";
   } finally {

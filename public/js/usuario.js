@@ -12,7 +12,7 @@ import {
   getDoc,
   setDoc
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { trackEvent } from "../firebase/analytics.js";
+import { trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { pendingLogout } from "./script.js";
 
 const usuarioNomeInfo = document.getElementById("usuarioNomeInfo");
@@ -161,6 +161,7 @@ userForm.addEventListener("submit", async (event) => {
     mostrarStatusPerfil("Informações atualizadas com sucesso!");
   } catch (err) {
     console.error("Erro ao atualizar dados:", err);
+    trackOperationFailure("update_profile", err);
     mostrarStatusPerfil("Não foi possível atualizar os dados.", true);
   } finally {
     profileSaving = false;

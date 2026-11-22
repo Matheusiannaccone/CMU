@@ -9,7 +9,7 @@ import {
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { getSemesterIdForSave } from "./carregarSemestres.js";
-import { trackEvent } from "../firebase/analytics.js";
+import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import {
   MateriaValidationError,
   validateMateriaElement
@@ -92,6 +92,7 @@ async function salvarNotas() {
     }));
 
     salvarBtn.disabled = true;
+    const startedAt = performance.now();
 
     const semestreId = await getSemesterIdForSave();
     const materiasRef = collection(
@@ -115,7 +116,7 @@ async function salvarNotas() {
     } : null;
 
     const saveType = await saveSemester(materiasRef, subjectWrites, averageWrite);
-    void trackEvent("save_grades", { save_type: saveType });
+    void trackEvent("save_grades", { save_type: saveType, duration_ms: operationDuration(startedAt) });
     alert("Notas e média geral salvas com sucesso.");
   } catch (err) {
     console.error("Erro ao salvar notas:", err);
@@ -125,6 +126,7 @@ async function salvarNotas() {
     } else if (err.code === "functions/failed-precondition") {
       alert("Esta conta possui mais de um semestre e requer revisão antes de salvar.");
     } else {
+      trackOperationFailure("save_semester", err);
       alert(err.message || "Não foi possível salvar as notas.");
     }
   } finally {

@@ -2,7 +2,7 @@
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { trackEvent } from "../firebase/analytics.js";
+import { trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 
 const MEDIA_META_PADRAO = 5;
 
@@ -51,6 +51,16 @@ function getNota(container, name) {
 
 export async function calcularAF() {
   const mediaMetaUsuario = await carregarMediaMetaUsuario();
+  try {
+    preencherResultadosAF(mediaMetaUsuario);
+  } catch (error) {
+    trackOperationFailure("calculate_af", error);
+    throw error;
+  }
+  return Number(mediaMetaUsuario) === MEDIA_META_PADRAO ? "default" : "custom";
+}
+
+function preencherResultadosAF(mediaMetaUsuario) {
 
   const materias =
     document.querySelectorAll(".materia");
@@ -91,5 +101,4 @@ export async function calcularAF() {
             resultado ?? "";
     }
   });
-  return Number(mediaMetaUsuario) === MEDIA_META_PADRAO ? "default" : "custom";
 }

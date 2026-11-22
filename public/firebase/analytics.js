@@ -108,14 +108,13 @@ const navigationAreas = {
 
 const eventParameters = {
   sign_up: { method: "email" },
-  login: { method: "email" },
   update_profile: {},
   sign_up_start: {},
   sign_up_attempt: {},
   sign_up_validation_error: {},
   login_start: {},
   login_attempt: {},
-  login_failure: {},
+  not_found_recovery_click: {},
   logout: {},
   logout_failure: {},
   save_grades_attempt: {},
@@ -129,10 +128,27 @@ const eventParameters = {
   af_config_load_failure: {}
 };
 
+const networkOperations = ["login", "signup", "load_semester", "save_semester", "update_profile"];
+const firestoreOperations = ["load_semester", "save_semester", "update_profile"];
+const isDuration = value => Number.isSafeInteger(value) && value >= 100 && value % 100 === 0;
+
 const featureEventParameters = {
+  login: { method: ["email"], duration_ms: isDuration },
+  login_failure: { duration_ms: isDuration },
+  recaptcha_failure: {
+    operation: ["signup", "login"],
+    failure_type: ["rejected", "timeout", "unavailable", "unknown"]
+  },
+  firestore_permission_denied: { operation: firestoreOperations },
+  network_failure: {
+    operation: networkOperations,
+    failure_type: ["offline", "timeout", "connection", "unknown"]
+  },
+  javascript_action_failure: { operation: [...networkOperations, "calculate_af"] },
+  semester_load_performance: { duration_ms: isDuration, result: ["success", "failure"] },
   sign_up_failure: { failure_stage: ["account_creation", "profile_creation"] },
   auth_page_switch: { from_page: ["login", "signup"], to_page: ["login", "signup"] },
-  save_grades: { save_type: ["first_save", "update_existing"] },
+  save_grades: { save_type: ["first_save", "update_existing"], duration_ms: isDuration },
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   calculate_af: { minimum_mode: ["default", "custom"] },
   theme_change: {
@@ -232,9 +248,9 @@ export async function trackEvent(eventName, parameters = {}) {
     payload = { navigation_area, destination };
   } else if (Object.hasOwn(featureEventParameters, eventName)) {
     payload = {};
-    for (const [key, allowedValues] of Object.entries(featureEventParameters[eventName])) {
+    for (const [key, rule] of Object.entries(featureEventParameters[eventName])) {
       const value = parameters?.[key];
-      if (!allowedValues.includes(value)) return;
+      if (!(typeof rule === "function" ? rule(value) : rule.includes(value))) return;
       payload[key] = value;
     }
     if (eventName === "auth_page_switch" && payload.from_page === payload.to_page) return;
@@ -249,6 +265,38 @@ export async function trackEvent(eventName, parameters = {}) {
     }
   } catch {
     // A medição é opcional para a aplicação.
+  }
+}
+
+export function operationDuration(startedAt) {
+  return Math.max(100, Math.round((performance.now() - startedAt) / 100) * 100);
+}
+
+export function trackOperationFailure(operation, error) {
+  const code = error?.code;
+  if (firestoreOperations.includes(operation) &&
+      (code === "permission-denied" || code === "firestore/permission-denied")) {
+    void trackEvent("firestore_permission_denied", { operation });
+    return;
+  }
+
+  let failureType;
+  if (["deadline-exceeded", "firestore/deadline-exceeded", "functions/deadline-exceeded", "auth/timeout"]
+    .includes(code) || error?.name === "TimeoutError") {
+    failureType = "timeout";
+  } else if (["auth/network-request-failed", "unavailable", "firestore/unavailable", "functions/unavailable"]
+    .includes(code) || error?.name === "NetworkError") {
+    failureType = navigator.onLine === false ? "offline"
+      : code === "auth/network-request-failed" || error?.name === "NetworkError" ? "connection"
+      : "unknown";
+  }
+
+  if (failureType && networkOperations.includes(operation)) {
+    void trackEvent("network_failure", { operation, failure_type: failureType });
+  } else if (!code && (error instanceof TypeError || error instanceof ReferenceError ||
+    error instanceof RangeError || error instanceof SyntaxError || error instanceof URIError ||
+    error instanceof EvalError)) {
+    void trackEvent("javascript_action_failure", { operation });
   }
 }
 
@@ -279,6 +327,15 @@ function trackNavigation(event) {
   if (event.defaultPrevented || !(event.target instanceof Element)) return;
   const link = event.target.closest("a[href]");
   if (!link || link.hidden || link.hasAttribute("download")) return;
+  const url = new URL(link.href, window.location.href);
+  if (url.origin !== window.location.origin ||
+      !Object.hasOwn(navigationDestinations, url.pathname)) return;
+  const destination = navigationDestinations[url.pathname];
+  if (pagePath === "/404.html" && destination === "home" &&
+      link.matches(".pagina-404 a.voltar-inicio")) {
+    void trackEvent("not_found_recovery_click");
+    return;
+  }
 
   let navigation_area;
   if (link.matches(".barra-superior a#loginBtn, .barra-superior a#signupBtn")) {
@@ -293,12 +350,9 @@ function trackNavigation(event) {
     return;
   }
 
-  const url = new URL(link.href, window.location.href);
-  if (url.origin !== window.location.origin ||
-      !Object.hasOwn(navigationDestinations, url.pathname)) return;
   void trackEvent("navigation_click", {
     navigation_area,
-    destination: navigationDestinations[url.pathname]
+    destination
   });
 }
 
