@@ -33,6 +33,79 @@ const pageContext = {
   page_path: pagePath
 };
 
+const organicSources = {
+  "google.com": "google",
+  "google.com.br": "google",
+  "bing.com": "bing",
+  "duckduckgo.com": "duckduckgo",
+  "search.yahoo.com": "yahoo"
+};
+const socialSources = {
+  "facebook.com": "facebook",
+  "instagram.com": "instagram",
+  "linkedin.com": "linkedin",
+  "t.co": "twitter",
+  "x.com": "twitter"
+};
+const campaignSources = {
+  instagram: "social",
+  facebook: "social",
+  linkedin: "social",
+  newsletter: "email",
+  parceiro: "referral"
+};
+
+function getAcquisitionConfig() {
+  const query = new URLSearchParams(window.location.search);
+  const source = query.get("utm_source");
+  const medium = query.get("utm_medium");
+  if (query.get("utm_campaign") === "cmu_divulgacao" &&
+      Object.hasOwn(campaignSources, source) && campaignSources[source] === medium) {
+    return {
+      campaign_name: "cmu_divulgacao",
+      campaign_source: source,
+      campaign_medium: campaignSources[source]
+    };
+  }
+
+  if (!document.referrer) return {};
+  let referrer;
+  try {
+    referrer = new URL(document.referrer);
+  } catch {
+    return {};
+  }
+  if (!["http:", "https:"].includes(referrer.protocol) ||
+      referrer.hostname === window.location.hostname) return {};
+
+  const host = referrer.hostname.replace(/^(www\.|m\.|l\.|lm\.)/, "");
+  if (Object.hasOwn(organicSources, host)) {
+    return { campaign_source: organicSources[host], campaign_medium: "organic" };
+  }
+  if (Object.hasOwn(socialSources, host)) {
+    return { campaign_source: socialSources[host], campaign_medium: "social" };
+  }
+  // Agrupa os demais links sem revelar o domínio de origem.
+  return { campaign_source: "external", campaign_medium: "referral" };
+}
+
+const navigationDestinations = {
+  "/": "home",
+  "/index.html": "home",
+  "/sobre.html": "about",
+  "/contato.html": "contact",
+  "/privacidade.html": "privacy",
+  "/login.html": "login",
+  "/cadastro.html": "signup",
+  "/usuario.html": "user"
+};
+const navigationAreas = {
+  header: ["login", "signup", "user"],
+  auth: ["login", "signup"],
+  main_menu: ["home", "about", "contact", "privacy"],
+  footer: ["about", "contact", "privacy"]
+};
+
 const eventParameters = {
   sign_up: { method: "email" },
   login: { method: "email" },
@@ -44,7 +117,6 @@ const eventParameters = {
 let analyticsPromise;
 let analytics;
 let preferenceForThisPage;
-let pageViewSent = false;
 let refreshPanel;
 
 function isOptedOut() {
@@ -78,7 +150,6 @@ function stopCollection() {
   } catch {
     // Alguns navegadores também bloqueiam a escrita de cookies.
   }
-  pageViewSent = false;
 }
 
 async function startCollection() {
@@ -87,18 +158,26 @@ async function startCollection() {
   analyticsPromise ??= isSupported()
     .then(supported => {
       if (!supported || isOptedOut()) return null;
+      const config = {
+        ...pageContext,
+        ...getAcquisitionConfig(),
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        cookie_domain: "none",
+        cookie_expires: COOKIE_MAX_AGE,
+        cookie_update: false
+      };
+
+      // O primeiro page_view da tag pode sair antes do config do Firebase.
+      // Define o contexto antes de carregar a tag e deixa a visualização a cargo dela.
+      window.dataLayer ??= [];
+      function gtag() {
+        window.dataLayer.push(arguments);
+      }
+      gtag("set", config);
+
       window[`ga-disable-${app.options.measurementId}`] = false;
-      return initializeAnalytics(app, {
-        config: {
-          ...pageContext,
-          send_page_view: false,
-          allow_google_signals: false,
-          allow_ad_personalization_signals: false,
-          cookie_domain: "none",
-          cookie_expires: COOKIE_MAX_AGE,
-          cookie_update: false
-        }
-      });
+      return initializeAnalytics(app, { config: { ...config, send_page_view: true } });
     })
     .catch(() => null);
 
@@ -113,23 +192,56 @@ async function startCollection() {
   }
 
   setAnalyticsCollectionEnabled(analytics, true);
-  if (!pageViewSent) {
-    pageViewSent = true;
-    logEvent(analytics, "page_view", pageContext);
-  }
   return analytics;
 }
 
-export async function trackEvent(eventName) {
-  if (!Object.hasOwn(eventParameters, eventName)) return;
+export async function trackEvent(eventName, parameters = {}) {
+  if (typeof eventName !== "string") return;
+  let payload;
+  if (eventName === "navigation_click") {
+    const { navigation_area, destination } = parameters ?? {};
+    if (typeof navigation_area !== "string" || !Object.hasOwn(navigationAreas, navigation_area) ||
+        !navigationAreas[navigation_area].includes(destination)) return;
+    payload = { navigation_area, destination };
+  } else {
+    if (!Object.hasOwn(eventParameters, eventName)) return;
+    payload = eventParameters[eventName];
+  }
   try {
     const instance = await startCollection();
     if (instance && !isOptedOut()) {
-      logEvent(instance, eventName, { ...pageContext, ...eventParameters[eventName] });
+      logEvent(instance, eventName, { ...pageContext, ...payload });
     }
   } catch {
     // A medição é opcional para a aplicação.
   }
+}
+
+function trackNavigation(event) {
+  if (event.defaultPrevented || !(event.target instanceof Element)) return;
+  const link = event.target.closest("a[href]");
+  if (!link || link.hidden || link.hasAttribute("download")) return;
+
+  let navigation_area;
+  if (link.matches(".barra-superior a#loginBtn, .barra-superior a#signupBtn")) {
+    navigation_area = "header";
+  } else if (link.matches(".auth-container .link a")) {
+    navigation_area = "auth";
+  } else if (link.closest(".site-nav")) {
+    navigation_area = "main_menu";
+  } else if (link.closest(".site-footer-links")) {
+    navigation_area = "footer";
+  } else {
+    return;
+  }
+
+  const url = new URL(link.href, window.location.href);
+  if (url.origin !== window.location.origin ||
+      !Object.hasOwn(navigationDestinations, url.pathname)) return;
+  void trackEvent("navigation_click", {
+    navigation_area,
+    destination: navigationDestinations[url.pathname]
+  });
 }
 
 function applyPreference() {
@@ -230,6 +342,10 @@ function showAnalyticsPreferences(opener) {
 
 function initialize() {
   if (!allowed) return;
+  document.addEventListener("click", trackNavigation);
+  document.addEventListener("auxclick", event => {
+    if (event.button === 1) trackNavigation(event);
+  });
   const stylesheet = document.createElement("link");
   stylesheet.rel = "stylesheet";
   stylesheet.href = "/styles/analytics-consent.css";
