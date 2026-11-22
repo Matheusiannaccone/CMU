@@ -109,9 +109,22 @@ const navigationAreas = {
 const eventParameters = {
   sign_up: { method: "email" },
   login: { method: "email" },
-  calculate_af: {},
   save_grades: {},
-  update_profile: {}
+  update_profile: {},
+  calculator_start: {},
+  subject_add: {},
+  subject_remove: {},
+  as_calculation_used: {},
+  af_config_load_failure: {}
+};
+
+const featureEventParameters = {
+  grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
+  calculate_af: { minimum_mode: ["default", "custom"] },
+  theme_change: {
+    theme_name: ["default", "gold", "blue-tech", "green", "rose", "crimson", "midnight", "cyber"]
+  },
+  theme_mode_change: { mode: ["light", "dark"] }
 };
 
 let analyticsPromise;
@@ -203,6 +216,13 @@ export async function trackEvent(eventName, parameters = {}) {
     if (typeof navigation_area !== "string" || !Object.hasOwn(navigationAreas, navigation_area) ||
         !navigationAreas[navigation_area].includes(destination)) return;
     payload = { navigation_area, destination };
+  } else if (Object.hasOwn(featureEventParameters, eventName)) {
+    payload = {};
+    for (const [key, allowedValues] of Object.entries(featureEventParameters[eventName])) {
+      const value = parameters?.[key];
+      if (!allowedValues.includes(value)) return;
+      payload[key] = value;
+    }
   } else {
     if (!Object.hasOwn(eventParameters, eventName)) return;
     payload = eventParameters[eventName];

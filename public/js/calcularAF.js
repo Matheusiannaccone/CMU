@@ -2,8 +2,9 @@
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { trackEvent } from "../firebase/analytics.js";
 
-let mediaMetaUsuario = 5;
+const MEDIA_META_PADRAO = 5;
 
 export function calcularAFNecessaria(
     ac1,
@@ -29,17 +30,15 @@ export function calcularAFNecessaria(
 
 async function carregarMediaMetaUsuario() {
   const user = auth.currentUser;
-  if (!user) {
-    mediaMetaUsuario = 5; 
-    return;
-  }
+  if (!user) return MEDIA_META_PADRAO;
 
-  const userRef = doc(db, "usuarios", user.uid);
-  const userSnap = await getDoc(userRef);
-
-  if (userSnap.exists()) {
-    const userData = userSnap.data();
-    mediaMetaUsuario = userData.mediaMinima ?? 5;
+  try {
+    const userRef = doc(db, "usuarios", user.uid);
+    const userSnap = await getDoc(userRef);
+    return userSnap.data()?.mediaMinima ?? MEDIA_META_PADRAO;
+  } catch (error) {
+    void trackEvent("af_config_load_failure");
+    throw error;
   }
 }
 
@@ -51,7 +50,7 @@ function getNota(container, name) {
 }
 
 export async function calcularAF() {
-  await carregarMediaMetaUsuario();
+  const mediaMetaUsuario = await carregarMediaMetaUsuario();
 
   const materias =
     document.querySelectorAll(".materia");
@@ -92,4 +91,5 @@ export async function calcularAF() {
             resultado ?? "";
     }
   });
+  return Number(mediaMetaUsuario) === MEDIA_META_PADRAO ? "default" : "custom";
 }

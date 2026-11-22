@@ -13,6 +13,11 @@ import { createMateriaElement } from "./materiaForm.js";
 import { trackEvent } from "../firebase/analytics.js";
 
 let msgTimeout = null;
+let calculatorStarted = false;
+let afInProgress = false;
+let asUseTracked = false;
+const usedGradeFields = new Set();
+const gradeFields = ["ac1", "ac2", "af", "ag", "as"];
 
 // ---------------- ELEMENTOS ----------------
 const mediaGeralEl = document.getElementById("mediaGeral");
@@ -32,9 +37,24 @@ if (removerMateriaBtn) {
 }
 if (calcularAFBtn) {
   calcularAFBtn.addEventListener("click", async () => {
-    await calcularAF();
-    void trackEvent("calculate_af");
+    if (afInProgress) return;
+    afInProgress = true;
+    trackCalculatorStart();
+    try {
+      const minimumMode = await calcularAF();
+      void trackEvent("calculate_af", { minimum_mode: minimumMode });
+    } catch (error) {
+      console.error("Erro ao calcular AF:", error);
+    } finally {
+      afInProgress = false;
+    }
   });
+}
+
+function trackCalculatorStart() {
+  if (calculatorStarted) return;
+  calculatorStarted = true;
+  void trackEvent("calculator_start");
 }
 
 // ---------------- AUTH STATE ----------------
@@ -85,10 +105,30 @@ function showSemesterUI() {
 // ================= CÁLCULO COM PESOS + AS =================
 
 if (materiasContainer) {
-  materiasContainer.addEventListener("input", calcularTudo);
+  materiasContainer.addEventListener("input", event => {
+    const input = event.target;
+    let editedSubject = null;
+    if (event.isTrusted && input instanceof HTMLInputElement) {
+      const grade = /^materia\d+_nota([1-5])$/.exec(input.name);
+      if (grade) {
+        editedSubject = input.closest(".materia");
+        if (Number.isFinite(input.valueAsNumber) && input.validity.valid) {
+          trackCalculatorStart();
+          const field = gradeFields[Number(grade[1]) - 1];
+          if (!usedGradeFields.has(field)) {
+            usedGradeFields.add(field);
+            void trackEvent("grade_field_used", { field_name: field });
+          }
+        }
+      } else if (/^materia\d+_nome$/.test(input.name) && input.value.trim()) {
+        trackCalculatorStart();
+      }
+    }
+    calcularTudo(editedSubject);
+  });
 }
 
-function calcularTudo() {
+function calcularTudo(editedSubject = null) {
   const materias = document.querySelectorAll(".materia");
   let somaMedias = 0;
   let qtdMedias = 0;
@@ -144,6 +184,10 @@ function calcularTudo() {
 
         if (mediaComAS > melhorMedia) {
           melhorMedia = mediaComAS;
+          if (materia === editedSubject && as > notaAtual && !asUseTracked) {
+            asUseTracked = true;
+            void trackEvent("as_calculation_used");
+          }
         }
       }
     }
@@ -191,6 +235,8 @@ function adicionarMateria() {
   const div = createMateriaElement(index);
 
   materiasContainer.appendChild(div);
+  trackCalculatorStart();
+  void trackEvent("subject_add");
   mostrarMensagem(`Matéria ${index} adicionada.`);
 }
 
@@ -203,6 +249,8 @@ function removerMateria() {
   }
 
   materias[materias.length - 1].remove();
+  trackCalculatorStart();
+  void trackEvent("subject_remove");
   mostrarMensagem("Matéria removida.");
   calcularTudo();
 }
