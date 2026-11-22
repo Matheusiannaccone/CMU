@@ -109,8 +109,19 @@ const navigationAreas = {
 const eventParameters = {
   sign_up: { method: "email" },
   login: { method: "email" },
-  save_grades: {},
   update_profile: {},
+  sign_up_start: {},
+  sign_up_attempt: {},
+  sign_up_validation_error: {},
+  login_start: {},
+  login_attempt: {},
+  login_failure: {},
+  logout: {},
+  logout_failure: {},
+  save_grades_attempt: {},
+  save_grades_unauthenticated: {},
+  profile_update_attempt: {},
+  minimum_grade_preference_changed: {},
   calculator_start: {},
   subject_add: {},
   subject_remove: {},
@@ -119,6 +130,9 @@ const eventParameters = {
 };
 
 const featureEventParameters = {
+  sign_up_failure: { failure_stage: ["account_creation", "profile_creation"] },
+  auth_page_switch: { from_page: ["login", "signup"], to_page: ["login", "signup"] },
+  save_grades: { save_type: ["first_save", "update_existing"] },
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   calculate_af: { minimum_mode: ["default", "custom"] },
   theme_change: {
@@ -223,6 +237,7 @@ export async function trackEvent(eventName, parameters = {}) {
       if (!allowedValues.includes(value)) return;
       payload[key] = value;
     }
+    if (eventName === "auth_page_switch" && payload.from_page === payload.to_page) return;
   } else {
     if (!Object.hasOwn(eventParameters, eventName)) return;
     payload = eventParameters[eventName];
@@ -235,6 +250,29 @@ export async function trackEvent(eventName, parameters = {}) {
   } catch {
     // A medição é opcional para a aplicação.
   }
+}
+
+export function trackAuthFormStart(form, eventName) {
+  function onInput(event) {
+    if (!event.isTrusted || !event.target.value?.length) return;
+    form.removeEventListener("input", onInput);
+    form.removeEventListener("change", onInput);
+    void trackEvent(eventName);
+  }
+  form.addEventListener("input", onInput);
+  form.addEventListener("change", onInput);
+}
+
+function trackAuthPageArrival() {
+  const toPage = navigationDestinations[pagePath];
+  if (toPage !== "login" && toPage !== "signup") return;
+  if (!document.referrer || performance.getEntriesByType("navigation")[0]?.type !== "navigate") return;
+
+  const referrer = new URL(document.referrer);
+  if (referrer.origin !== window.location.origin) return;
+  const fromPage = navigationDestinations[referrer.pathname];
+  if (fromPage !== "login" && fromPage !== "signup") return;
+  void trackEvent("auth_page_switch", { from_page: fromPage, to_page: toPage });
 }
 
 function trackNavigation(event) {
@@ -362,6 +400,7 @@ function showAnalyticsPreferences(opener) {
 
 function initialize() {
   if (!allowed) return;
+  trackAuthPageArrival();
   document.addEventListener("click", trackNavigation);
   document.addEventListener("auxclick", event => {
     if (event.button === 1) trackNavigation(event);

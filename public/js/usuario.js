@@ -13,6 +13,7 @@ import {
   setDoc
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { trackEvent } from "../firebase/analytics.js";
+import { pendingLogout } from "./script.js";
 
 const usuarioNomeInfo = document.getElementById("usuarioNomeInfo");
 const nomeUsuario = document.getElementById("nomeUsuario");
@@ -31,6 +32,8 @@ const cancelarReauthBtn = document.getElementById("cancelarReauthBtn");
 
 let acaoSeguranca = null;
 let modalOpener = null;
+let savedMinimum = null;
+let profileSaving = false;
 
 const CURSOS = {
   eng_civil: "Engenharia Civil",
@@ -100,10 +103,12 @@ async function carregarDadosUsuario(user) {
     ? CURSOS[data.curso] ?? "Curso não definido"
     : "Curso não definido";
   mediaMinima.value = data.mediaMinima ?? "5";
+  savedMinimum = Number(data.mediaMinima ?? 5);
 }
 
 auth.onAuthStateChanged(async (user) => {
   if (!user) {
+    if (pendingLogout) await pendingLogout;
     window.location.href = "login.html";
     return;
   }
@@ -115,7 +120,8 @@ userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || profileSaving) return;
+  void trackEvent("profile_update_attempt");
 
   if (!nomeUsuario.value.trim() || !sobrenomeUsuario.value.trim() || !cursoUsuario.value.trim()) {
     mostrarStatusPerfil("Nome, sobrenome e curso são obrigatórios!", true);
@@ -136,6 +142,7 @@ userForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  profileSaving = true;
   try {
     const userRef = doc(db, "usuarios", user.uid);
     const payload = {
@@ -147,10 +154,16 @@ userForm.addEventListener("submit", async (event) => {
     await setDoc(userRef, payload, { merge: true });
     usuarioNomeInfo.textContent = payload.nome;
     void trackEvent("update_profile");
+    if (Number.isFinite(savedMinimum) && savedMinimum !== payload.mediaMinima) {
+      void trackEvent("minimum_grade_preference_changed");
+    }
+    savedMinimum = payload.mediaMinima;
     mostrarStatusPerfil("Informações atualizadas com sucesso!");
   } catch (err) {
     console.error("Erro ao atualizar dados:", err);
     mostrarStatusPerfil("Não foi possível atualizar os dados.", true);
+  } finally {
+    profileSaving = false;
   }
 });
 

@@ -4,8 +4,8 @@ import { db } from "../firebase/firestore.js";
 import {
   collection,
   doc,
-  getDocs,
-  setDoc,
+  getDocsFromServer,
+  runTransaction,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { getSemesterIdForSave } from "./carregarSemestres.js";
@@ -26,21 +26,45 @@ export function getStaleMateriaIds(existingIds, currentIds) {
   return existingIds.filter(id => !currentIdSet.has(id));
 }
 
-async function deleteStaleMaterias(materiasRef, currentIds) {
-  const existingSnap = await getDocs(materiasRef);
+async function commitSemesterBatches(existingDocs, currentIds, firstBatch) {
   const staleIds = new Set(getStaleMateriaIds(
-    existingSnap.docs.map(docSnap => docSnap.id),
+    existingDocs.map(docSnap => docSnap.id),
     currentIds
   ));
-  const staleDocs = existingSnap.docs.filter(docSnap => staleIds.has(docSnap.id));
+  const staleDocs = existingDocs.filter(docSnap => staleIds.has(docSnap.id));
 
-  for (let start = 0; start < staleDocs.length; start += DELETE_BATCH_SIZE) {
-    const batch = writeBatch(db);
+  for (let start = 0; start === 0 || start < staleDocs.length; start += DELETE_BATCH_SIZE) {
+    const batch = start === 0 ? firstBatch : writeBatch(db);
     const chunk = staleDocs.slice(start, start + DELETE_BATCH_SIZE);
 
     chunk.forEach(docSnap => batch.delete(docSnap.ref));
     await batch.commit();
   }
+}
+
+async function saveSemester(materiasRef, subjectWrites, averageWrite) {
+  let existing = await getDocsFromServer(materiasRef);
+  const writes = averageWrite ? [...subjectWrites, averageWrite] : subjectWrites;
+
+  if (existing.empty) {
+    const firstSave = await runTransaction(db, async transaction => {
+      // Todo salvamento contém materia1. Sua criação arbitra o primeiro salvamento.
+      const firstSubject = await transaction.get(subjectWrites[0].ref);
+      if (firstSubject.exists()) return false;
+
+      for (const { ref, data } of writes) transaction.set(ref, data);
+      return true;
+    });
+    if (firstSave) return "first_save";
+
+    // O salvamento concorrente pode ter criado matérias que agora precisam ser removidas.
+    existing = await getDocsFromServer(materiasRef);
+  }
+
+  const batch = writeBatch(db);
+  for (const { ref, data } of writes) batch.set(ref, data);
+  await commitSemesterBatches(existing.docs, subjectWrites.map(({ ref }) => ref.id), batch);
+  return "update_existing";
 }
 
 // ---------------- EVENTO ----------------
@@ -50,16 +74,19 @@ if (salvarBtn) {
 
 // ---------------- FUNÇÃO PRINCIPAL ----------------
 async function salvarNotas() {
+  if (salvarBtn.disabled) return;
+  void trackEvent("save_grades_attempt");
   const user = auth.currentUser;
   if (!user) {
+    void trackEvent("save_grades_unauthenticated");
     alert("Você precisa estar logado para salvar.");
     return;
   }
 
   try {
     const materias = materiasContainer.querySelectorAll(".materia");
+    if (materias.length === 0) return;
     const materiasValidadas = Array.from(materias, (materia, position) => ({
-      materia,
       index: position + 1,
       data: validateMateriaElement(materia, position + 1),
     }));
@@ -75,48 +102,20 @@ async function salvarNotas() {
       semestreId,
       "materias"
     );
-    const currentMateriaIds = [];
-
-    // ---------- SALVAR MATÉRIAS ----------
-    for (const { index, data } of materiasValidadas) {
-      const materiaId = `materia${index}`;
-
-      currentMateriaIds.push(materiaId);
-
-      const materiaRef = doc(
-        db,
-        "usuarios",
-        user.uid,
-        "semestres",
-        semestreId,
-        "materias",
-        materiaId
-      );
-
-      await setDoc(materiaRef, data);
-    }
-
-    await deleteStaleMaterias(materiasRef, currentMateriaIds);
+    const subjectWrites = materiasValidadas.map(({ index, data }) => ({
+      ref: doc(materiasRef, `materia${index}`),
+      data
+    }));
 
     // ---------- SALVAR MÉDIA GERAL ----------
     const mediaGeral = mediaGeralEl.textContent;
+    const averageWrite = mediaGeral && mediaGeral !== "-" ? {
+      ref: doc(db, "usuarios", user.uid, "medias", semestreId),
+      data: { semestre: semestreId, mediaGeral: Number(mediaGeral) }
+    } : null;
 
-    if (mediaGeral && mediaGeral !== "-") {
-      const mediaRef = doc(
-        db,
-        "usuarios",
-        user.uid,
-        "medias",
-        semestreId
-      );
-
-      await setDoc(mediaRef, {
-        semestre: semestreId,
-        mediaGeral: Number(mediaGeral)
-      });
-    }
-
-    void trackEvent("save_grades");
+    const saveType = await saveSemester(materiasRef, subjectWrites, averageWrite);
+    void trackEvent("save_grades", { save_type: saveType });
     alert("Notas e média geral salvas com sucesso.");
   } catch (err) {
     console.error("Erro ao salvar notas:", err);

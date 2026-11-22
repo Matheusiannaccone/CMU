@@ -193,7 +193,7 @@ test("stale subject deletion is chunked and keeps current document ids", async (
   let source = fs.readFileSync(sourcePath, "utf8");
   source = source.replace(/^import[\s\S]*?;\r?\n/gm, "");
   source = source.replace("export function getStaleMateriaIds", "function getStaleMateriaIds");
-  source += "\nglobalThis.testApi = { getStaleMateriaIds, deleteStaleMaterias };";
+  source += "\nglobalThis.testApi = { getStaleMateriaIds, commitSemesterBatches };";
 
   const docs = Array.from({ length: 903 }, (_, index) => ({
     id: `materia${index + 1}`,
@@ -204,7 +204,6 @@ test("stale subject deletion is chunked and keeps current document ids", async (
     auth: { currentUser: null },
     db: {},
     document: { getElementById: () => null },
-    getDocs: async () => ({ docs }),
     writeBatch: () => {
       const deleted = [];
       return {
@@ -224,7 +223,7 @@ test("stale subject deletion is chunked and keeps current document ids", async (
     ["legacy"]
   );
 
-  await context.testApi.deleteStaleMaterias({}, ["materia1", "materia2"]);
+  await context.testApi.commitSemesterBatches(docs, ["materia1", "materia2"], context.writeBatch());
 
   assert.equal(commits.length, 3);
   assert.deepEqual(commits.map(chunk => chunk.length), [450, 450, 1]);
