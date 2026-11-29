@@ -313,6 +313,13 @@ Define:
 - objetivos de cada fase;
 - critérios gerais de evolução do projeto.
 
+### Google Analytics
+
+- [Referência técnica](Docs/Google-Analytics-Referencia-Tecnica.md) — arquitetura, eventos, parâmetros, testes e limitações.
+- [Configuração das propriedades](Docs/Google-Analytics-Configuracao-das-Propriedades.md) — roteiro operacional de desenvolvimento e produção.
+- [Avaliação de legítimo interesse](Docs/Google-Analytics-Avaliacao-de-Legitimo-Interesse.md) — avaliação preliminar e pendências de revisão especializada.
+- [Testes E2E locais](Docs/Google-Analytics-Testes-E2E.md) — cinco jornadas, captura de eventos e limites de validação.
+
 ---
 
 ## Licença
