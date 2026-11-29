@@ -470,7 +470,7 @@ function initialize() {
   }
 
   applyPreference();
-  if (!noticeDismissed() && !isOptedOut()) showAnalyticsPreferences();
+  //if (!noticeDismissed() && !isOptedOut()) showAnalyticsPreferences();
 
   window.addEventListener("storage", event => {
     if (event.key === OPT_OUT_KEY || event.key === LEGACY_KEY || event.key === null) {
