@@ -5,7 +5,8 @@ import { functions } from "../firebase/functions.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { doc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { executeRecaptcha } from "./recaptcha.js";
+import { verifyRecaptchaAttempt } from "./recaptcha.js";
+import { trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 
 const registerBtn = document.getElementById("registerBtn");
 const cadastroForm = document.getElementById("cadastroForm");
@@ -70,8 +71,13 @@ const DataMin = dataLimite(60);
 nasc.max = dataMax.toISOString().split("T")[0];
 nasc.min = DataMin.toISOString().split("T")[0];
 
+trackAuthFormStart(cadastroForm, "sign_up_start");
+let registrationCompleted = false;
+
 cadastroForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (registerBtn.disabled || registrationCompleted) return;
+  void trackEvent("sign_up_attempt");
   
   const nome = document.getElementById("nome").value.trim();
   const sobrenome = document.getElementById("sobrenome").value.trim();
@@ -81,6 +87,7 @@ cadastroForm.addEventListener("submit", async (event) => {
   const senha = document.getElementById("senha").value.trim();
 
   if (!nome || !sobrenome || !nasc || !curso || !email || !senha) {
+    void trackEvent("sign_up_validation_error");
     msg.textContent = "Preencha todos os campos.";
     msg.dataset.state = "error";
     return;
@@ -103,21 +110,22 @@ cadastroForm.addEventListener("submit", async (event) => {
   const idade = calcularIdade(nasc);
 
   if (idade < 18 || idade > 60) {
+    void trackEvent("sign_up_validation_error");
     msg.textContent = "Você deve ter entre 18 e 60 anos para se cadastrar.";
     msg.dataset.state = "error";
     return;
   }
 
   registerBtn.disabled = true;
+  let failureStage;
 
   try {
-    const token = await executeRecaptcha(SITE_KEY, "signup");
-
     const verifyRecaptcha = httpsCallable(functions, 'verifyRecaptcha');
-
-    await verifyRecaptcha({ token, action: 'signup' });
+    await verifyRecaptchaAttempt(SITE_KEY, "signup", verifyRecaptcha);
   
+    failureStage = "account_creation";
     const cred = await createUserWithEmailAndPassword(auth, email, senha);
+    failureStage = "profile_creation";
 
     await setDoc(doc(db, "usuarios", cred.user.uid), {
       nome,
@@ -127,6 +135,9 @@ cadastroForm.addEventListener("submit", async (event) => {
       mediaMinima: "5",
     });
 
+    failureStage = undefined;
+    registrationCompleted = true;
+    await trackEvent("sign_up", { method: "email" });
     msg.textContent = "Cadastro realizado com sucesso!";
     msg.dataset.state = "success";
 
@@ -135,6 +146,10 @@ cadastroForm.addEventListener("submit", async (event) => {
     }, 1500);
 
   } catch (error) {
+    if (failureStage) {
+      void trackEvent("sign_up_failure", { failure_stage: failureStage });
+      trackOperationFailure("signup", error);
+    }
     msg.textContent = error.message;
     msg.dataset.state = "error";
   } finally {

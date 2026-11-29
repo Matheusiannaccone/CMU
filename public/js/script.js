@@ -1,4 +1,6 @@
 // Comportamentos compartilhados pelos cabeçalhos do site.
+export let pendingLogout = null;
+
 async function initializeGlobalUI() {
   const header = document.querySelector(".barra-superior");
   const loginLink = header?.querySelector("#loginBtn");
@@ -25,7 +27,25 @@ async function initializeGlobalUI() {
     });
   }
 
-  logoutBtn?.addEventListener("click", () => signOut(auth));
+  logoutBtn?.addEventListener("click", () => {
+    if (pendingLogout || !auth.currentUser) return;
+    pendingLogout = Promise.resolve().then(async () => {
+      let eventName;
+      try {
+        await signOut(auth);
+        eventName = "logout";
+      } catch (error) {
+        console.error("Erro ao sair da conta:", error);
+        eventName = "logout_failure";
+      }
+      try {
+        const { trackEvent } = await import("../firebase/analytics.js");
+        await trackEvent(eventName);
+      } catch {
+        // Analytics não deve impedir a saída da conta.
+      }
+    }).finally(() => { pendingLogout = null; });
+  });
 }
 
 if (document.readyState === "loading") {

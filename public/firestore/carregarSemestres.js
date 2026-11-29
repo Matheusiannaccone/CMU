@@ -12,6 +12,7 @@ import {
 import { getIdTokenResult } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { createMateriaElement } from "../js/materiaForm.js";
+import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 
 
 // ---------------- ELEMENTOS ----------------
@@ -46,10 +47,18 @@ async function resolveUserSingleSemester(createIfMissing) {
 }
 
 export async function initializeSingleSemester() {
-  const semesterId = await resolveUserSingleSemester(false);
+  const startedAt = performance.now();
+  let semesterId;
+  try {
+    semesterId = await resolveUserSingleSemester(false);
+  } catch (error) {
+    trackOperationFailure("load_semester", error);
+    trackLoadDuration(startedAt, "failure");
+    throw error;
+  }
 
   if (semesterId) {
-    await carregarMaterias(semesterId);
+    await carregarMaterias(semesterId, startedAt);
   }
 
   return semesterId;
@@ -125,9 +134,10 @@ semestreSelect?.addEventListener("change", async () => {
 });
 
 // CARREGAR MATÉRIAS DO SEMESTRE
-export async function carregarMaterias(semestreId) {
+export async function carregarMaterias(semestreId, startedAt = performance.now()) {
   const user = auth.currentUser;
   if (!user) return;
+  let result = "failure";
 
   try {
     const materiasRef = collection(
@@ -144,6 +154,7 @@ export async function carregarMaterias(semestreId) {
     // 🔹 se não existir nada salvo, ignora
     if (snap.empty) {
       criarMateriaVazia();
+      result = "success";
       return;
     }
 
@@ -167,9 +178,17 @@ export async function carregarMaterias(semestreId) {
     }
 
 
+    result = "success";
   } catch (err) {
     console.error("Erro ao carregar matérias:", err);
+    trackOperationFailure("load_semester", err);
+  } finally {
+    trackLoadDuration(startedAt, result);
   }
+}
+
+function trackLoadDuration(startedAt, result) {
+  void trackEvent("semester_load_performance", { duration_ms: operationDuration(startedAt), result });
 }
 
 function criarMateriaVazia() {
