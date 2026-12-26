@@ -304,6 +304,11 @@ async function selectSemester(uid, id) {
   }
 }
 
+function normalizeSemesterPeriod(value) {
+  const parts = /^(\d{4})\s*[/-]\s*0?([12])$/.exec(value.trim());
+  return parts ? `${parts[1]}/${parts[2]}` : null;
+}
+
 semestreSelect.addEventListener("change", async () => {
   const user = auth.currentUser;
   if (!user) return;
@@ -316,10 +321,15 @@ semestreSelect.addEventListener("change", async () => {
   semestreSelect.value = selectedSemesterId;
   if (semesters.length >= MAX_SEMESTERS) return;
 
-  const nome = prompt('Digite o semestre no formato aaaa/s (ex: 2025/1):')?.trim();
-  if (!nome) return;
-  if (!/^\d{4}\/[12]$/.test(nome)) {
+  const input = prompt('Digite o semestre no formato aaaa/s:')?.trim();
+  if (!input) return;
+  const nome = normalizeSemesterPeriod(input);
+  if (!nome) {
     mostrarMensagem('Formato inválido. Use "aaaa/1" ou "aaaa/2".', true);
+    return;
+  }
+  if (semesters.some(semester => normalizeSemesterPeriod(semester.nome) === nome)) {
+    mostrarMensagem("Este semestre já está cadastrado.", true);
     return;
   }
 

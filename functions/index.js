@@ -21,6 +21,24 @@ async function deleteUserAcademicData(uid) {
 
 // Centraliza a criação e serializa as alterações de quantidade por usuário.
 const MAX_SEMESTERS = 20;
+const semesterCalendar = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Sao_Paulo",
+  year: "numeric",
+  month: "numeric",
+});
+
+function normalizeSemesterPeriod(value) {
+  if (typeof value !== "string") return null;
+  const parts = /^(\d{4})\s*[/-]\s*0?([12])$/.exec(value.trim());
+  return parts ? `${parts[1]}/${parts[2]}` : null;
+}
+
+function currentSemesterPeriod() {
+  const parts = semesterCalendar.formatToParts(new Date());
+  const year = parts.find(part => part.type === "year").value;
+  const month = Number(parts.find(part => part.type === "month").value);
+  return `${year}/${month <= 6 ? 1 : 2}`;
+}
 
 exports.createSemester = onCall(
   { region: "southamerica-east1" },
@@ -29,9 +47,12 @@ exports.createSemester = onCall(
       throw new HttpsError("unauthenticated", "Usuário não autenticado");
     }
 
-    const nome = request.data?.nome;
-    if (typeof nome !== "string" || !/^\d{4}\/[12]$/.test(nome)) {
+    const nome = normalizeSemesterPeriod(request.data?.nome);
+    if (!nome) {
       throw new HttpsError("invalid-argument", 'Use o formato "aaaa/1" ou "aaaa/2".');
+    }
+    if (nome > currentSemesterPeriod()) {
+      throw new HttpsError("invalid-argument", "Não é possível cadastrar um semestre futuro.");
     }
 
     const userRef = db.collection("usuarios").doc(request.auth.uid);
@@ -45,6 +66,9 @@ exports.createSemester = onCall(
       }
 
       const semestresSnap = await transaction.get(semestresRef.limit(MAX_SEMESTERS));
+      if (semestresSnap.docs.some(doc => normalizeSemesterPeriod(doc.data().nome) === nome)) {
+        throw new HttpsError("already-exists", "Este semestre já está cadastrado.");
+      }
       if (semestresSnap.size >= MAX_SEMESTERS) {
         throw new HttpsError("resource-exhausted", "Limite de 20 semestres atingido.");
       }

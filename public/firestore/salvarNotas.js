@@ -88,7 +88,10 @@ async function salvarNotas() {
     return;
   }
   const semestreId = getSemesterIdForSave();
-  if (!semestreId) return;
+  if (!semestreId) {
+    alert("Selecione ou crie um semestre antes de salvar suas notas.");
+    return;
+  }
 
   try {
     const materias = materiasContainer.querySelectorAll(".materia");

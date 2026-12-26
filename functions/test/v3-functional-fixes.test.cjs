@@ -18,6 +18,7 @@ function loadFunctions(overrides = {}) {
     authDeleted: [],
     privateWrites: [],
     documentDeletes: [],
+    semesterWrites: [],
   };
 
   function createRef(refPath) {
@@ -28,6 +29,9 @@ function loadFunctions(overrides = {}) {
       },
       doc(id) {
         return createRef(`${refPath}/${id}`);
+      },
+      limit(count) {
+        return { path: refPath, count };
       },
       async set(data, options) {
         calls.privateWrites.push({ path: refPath, data, options });
@@ -43,9 +47,15 @@ function loadFunctions(overrides = {}) {
     async recursiveDelete(ref) {
       calls.recursiveDelete.push(ref.path);
     },
-    async runTransaction() {
-      throw new Error("not used in these tests");
-    },
+    runTransaction: async callback => callback({
+      get: async ref => {
+        if (ref.count === undefined) return { exists: true };
+        const names = (overrides.semesters?.[ref.path] ?? []).slice(0, ref.count);
+        return { size: names.length, docs: names.map(nome => ({ data: () => ({ nome }) })) };
+      },
+      create: (ref, data) => calls.semesterWrites.push({ path: ref.path, nome: data.nome }),
+      update() {},
+    }),
   };
 
   const auth = {
@@ -77,7 +87,7 @@ function loadFunctions(overrides = {}) {
       defineSecret: () => ({ value: () => "test-secret" }),
     },
     "firebase-admin/firestore": {
-      FieldValue: { serverTimestamp: () => "server-timestamp" },
+      FieldValue: { serverTimestamp: () => "server-timestamp", increment: amount => amount },
     },
     "firebase-admin": {
       initializeApp() {},
@@ -87,6 +97,9 @@ function loadFunctions(overrides = {}) {
   };
 
   const context = {
+    Date: overrides.now ? class extends Date {
+      constructor() { super(overrides.now); }
+    } : Date,
     console: { log() {}, warn() {}, error() {} },
     exports: {},
     fetch: async () => ({ json: async () => ({ success: true, action: "test", score: 1 }) }),
@@ -100,6 +113,42 @@ function loadFunctions(overrides = {}) {
   vm.runInNewContext(source, context);
   return { handlers: context.exports, calls };
 }
+
+for (const [now, current, previous, future] of [
+  ["2027-07-01T02:59:59Z", "2027/1", "2026/2", "2027/2"],
+  ["2027-07-01T03:00:00Z", "2027/2", "2027/1", "2028/1"],
+  ["2028-01-01T02:59:59Z", "2027/2", "2027/1", "2028/1"],
+  ["2028-01-01T03:00:00Z", "2028/1", "2027/2", "2028/2"],
+]) {
+  test(`createSemester respeita o calendário de São Paulo em ${now}`, async () => {
+    const { handlers, calls } = loadFunctions({ now });
+    const create = nome => handlers.createSemester({ auth: { uid: "user-a" }, data: { nome } });
+    await assert.rejects(create(future), {
+      code: "invalid-argument",
+      message: "Não é possível cadastrar um semestre futuro.",
+    });
+    await assert.rejects(create("2030/1"), { code: "invalid-argument" });
+    await create(current);
+    await create(previous);
+    assert.deepEqual(calls.semesterWrites.map(write => write.nome), [current, previous]);
+  });
+}
+
+test("createSemester normaliza o período, preserva duplicatas legadas e compara por UID", async () => {
+  const { handlers, calls } = loadFunctions({
+    now: "2027-07-01T03:00:00Z",
+    semesters: { "usuarios/user-a/semestres": [" 2027 - 01 ", "2027/1", "2030/1"] },
+  });
+  const create = uid => handlers.createSemester({ auth: { uid }, data: { nome: " 2027 / 1 " } });
+  await assert.rejects(create("user-a"), {
+    code: "already-exists",
+    message: "Este semestre já está cadastrado.",
+  });
+  assert.equal(calls.semesterWrites.length, 0);
+  await create("user-b");
+  assert.deepEqual(calls.semesterWrites.map(write => write.nome), ["2027/1"]);
+  assert.match(calls.semesterWrites[0].path, /^usuarios\/user-b\/semestres\//);
+});
 
 test("deleteAccount recursively deletes only the authenticated user tree", async () => {
   const { handlers, calls } = loadFunctions({ uid: "user-a" });

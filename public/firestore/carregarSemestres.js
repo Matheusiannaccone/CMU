@@ -18,9 +18,10 @@ const createSemester = httpsCallable(functions, "createSemester");
 let loadVersion = 0;
 let activeSemester = null;
 let saving = false;
+let loading = false;
 
 function updateSaveButton() {
-  salvarBtn.disabled = saving || (Boolean(auth.currentUser) && !getSemesterIdForSave());
+  salvarBtn.disabled = saving || loading;
 }
 
 export function setSemesterSaving(value) {
@@ -34,12 +35,13 @@ export function resetSemesterForm() {
   materiasContainer.replaceChildren(createMateriaElement(1));
   window.calcularTudo();
   setFormLoading(false);
-  updateSaveButton();
 }
 
-function setFormLoading(loading) {
+function setFormLoading(value) {
+  loading = value;
   materiasContainer.inert = loading;
   for (const button of formControls) button.disabled = loading;
+  updateSaveButton();
 }
 
 export function getSemesterIdForSave() {
@@ -86,7 +88,6 @@ export async function carregarMaterias(uid, semestreId) {
 
     activeSemester = { uid, id: semestreId };
     window.calcularTudo();
-    updateSaveButton();
     result = "success";
     return true;
   } catch (error) {

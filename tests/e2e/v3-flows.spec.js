@@ -369,12 +369,20 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   await login(page, credentials.email, credentials.password);
   const select = page.locator("#semestreSelect");
   await expect(select).toBeVisible();
-  await expect(page.locator("#salvarNotasBtn")).toBeDisabled();
+  await expect(select).toBeEnabled();
+  await fillMateria(page, 1, { nome: "Rascunho", ac1: "7" });
+  await clickAndAcceptAlert(
+    page, "#salvarNotasBtn", "Selecione ou crie um semestre antes de salvar suas notas."
+  );
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho");
+  await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("7");
+  expect((await semesters.get()).empty).toBe(true);
+  expect((await semesters.parent.collection("medias").get()).empty).toBe(true);
 
-  const first = await addSemester(page, "2026/1");
+  const first = await addSemester(page, "2024/1");
   await fillMateria(page, 1, { nome: "Cálculo" });
   await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
-  const second = await addSemester(page, "2026/2");
+  const second = await addSemester(page, "2024/2");
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("");
   await fillMateria(page, 1, { nome: "Física", ac1: "4" });
@@ -404,6 +412,47 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Física");
 });
 
+test("recusa duplicatas e períodos futuros e preserva documentos antigos", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("periodos");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  const dateParts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo", year: "numeric", month: "numeric",
+  }).formatToParts(new Date());
+  const year = Number(dateParts.find(part => part.type === "year").value);
+  const period = Number(dateParts.find(part => part.type === "month").value) <= 6 ? 1 : 2;
+  const legacy = {
+    old1: { nome: `${year - 1}/1` },
+    old2: { nome: ` ${year - 1} - 01 ` },
+    future: { nome: `${year + 2}/1` },
+  };
+  for (const [id, data] of Object.entries(legacy)) await semesters.doc(id).set(data);
+
+  await login(page, credentials.email, credentials.password);
+  const select = page.locator("#semestreSelect");
+  await expect(select.locator('option[value="future"]')).toHaveCount(1);
+  page.once("dialog", dialog => dialog.accept(` ${year - 1} / 01 `));
+  await select.selectOption("add");
+  await expect(page.locator("#msg")).toHaveText("Este semestre já está cadastrado.");
+  page.once("dialog", dialog => dialog.accept(`${year + 1}/1`));
+  await select.selectOption("add");
+  await expect(page.locator("#msg")).toHaveText("Não é possível cadastrar um semestre futuro.");
+  await addSemester(page, `${year}/${period}`);
+
+  const session = await signInWithPassword(credentials.email, credentials.password);
+  const response = await fetch(FUNCTIONS_EMULATOR_URL + "/createSemester", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + session.idToken, "Content-Type": "application/json" },
+    body: JSON.stringify({ data: { nome: `${year} - 0${period}` } }),
+  });
+  expect((await response.json()).error?.status).toBe("ALREADY_EXISTS");
+  expect((await semesters.get()).size).toBe(4);
+  for (const [id, data] of Object.entries(legacy)) {
+    expect((await semesters.doc(id).get()).data()).toEqual(data);
+  }
+});
+
 test("aceita o 20º semestre e recusa o 21º pela interface e pela Function", async ({ page, cleanupUids }) => {
   const credentials = uniqueCredentials("limite-semestres");
   const user = await createUser(credentials);
@@ -414,7 +463,7 @@ test("aceita o 20º semestre e recusa o 21º pela interface e pela Function", as
   await batch.commit();
 
   await login(page, credentials.email, credentials.password);
-  await addSemester(page, "2025/2");
+  await addSemester(page, "2023/2");
 
   const session = await signInWithPassword(credentials.email, credentials.password);
   const create = nome => fetch(FUNCTIONS_EMULATOR_URL + "/createSemester", {
@@ -422,7 +471,7 @@ test("aceita o 20º semestre e recusa o 21º pela interface e pela Function", as
     headers: { Authorization: "Bearer " + session.idToken, "Content-Type": "application/json" },
     body: JSON.stringify({ data: { nome } }),
   });
-  const attempts = await Promise.all([create("2026/1"), create("2026/2")]);
+  const attempts = await Promise.all([create("2024/1"), create("2024/2")]);
   expect(attempts.filter(response => response.ok)).toHaveLength(1);
   expect((await attempts.find(response => !response.ok).json()).error?.status).toBe("RESOURCE_EXHAUSTED");
 
