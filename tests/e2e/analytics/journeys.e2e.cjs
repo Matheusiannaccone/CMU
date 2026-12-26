@@ -37,9 +37,9 @@ async function loginSuccessfully(page, analytics) {
   await expect(page.locator("#logoutBtn")).toBeVisible();
 }
 
-async function createSemester(page) {
-  await page.locator("#semestreSelect").selectOption("add");
-  await expect(page.locator("#semestreSelect option:checked")).toHaveText("2026/1");
+async function firstSemesterId(page) {
+  await expect(page.locator("#semestreSelect")).toBeEnabled();
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(/^\d{4}\/[12]$/);
   await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
   return page.locator("#semestreSelect").inputValue();
 }
@@ -99,7 +99,7 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await registerSuccessfully(page, a);
   const user = await auth.getUserByEmail(a.credentials.email);
   console.log("Jornada 1: salvamento concorrente e persistência");
-  const semesterId = await createSemester(page);
+  const semesterId = await firstSemesterId(page);
   await fillGrades(page);
   // Two tabs of the same person both observe the collection empty before either writes.
   const peer = await context.newPage();
@@ -247,7 +247,7 @@ test("usuário 2 — cadastra, calcula e salva uma vez", async ({ page, analytic
   await navigation(page, a, "#signupBtn", "header", "signup");
   await registration(page, a);
   await registerSuccessfully(page, a);
-  await createSemester(page);
+  await firstSemesterId(page);
   await fillGrades(page, 1, false);
   await save(page, a, "first_save");
   expect(a.count("as_calculation_used")).toBe(0);

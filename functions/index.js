@@ -21,6 +21,7 @@ async function deleteUserAcademicData(uid) {
 
 // Centraliza a criação e serializa as alterações de quantidade por usuário.
 const MAX_SEMESTERS = 20;
+const SEMESTER_LOOKBACK_YEARS = 10;
 const semesterCalendar = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Sao_Paulo",
   year: "numeric",
@@ -47,12 +48,18 @@ exports.createSemester = onCall(
       throw new HttpsError("unauthenticated", "Usuário não autenticado");
     }
 
-    const nome = normalizeSemesterPeriod(request.data?.nome);
+    const initialize = request.data?.initialize === true;
+    const currentPeriod = currentSemesterPeriod();
+    const nome = initialize ? currentPeriod : normalizeSemesterPeriod(request.data?.nome);
     if (!nome) {
       throw new HttpsError("invalid-argument", 'Use o formato "aaaa/1" ou "aaaa/2".');
     }
-    if (nome > currentSemesterPeriod()) {
+    if (nome > currentPeriod) {
       throw new HttpsError("invalid-argument", "Não é possível cadastrar um semestre futuro.");
+    }
+    const minYear = Number(currentPeriod.slice(0, 4)) - SEMESTER_LOOKBACK_YEARS;
+    if (Number(nome.slice(0, 4)) < minYear) {
+      throw new HttpsError("invalid-argument", `Não é possível cadastrar semestres anteriores a ${minYear}.`);
     }
 
     const userRef = db.collection("usuarios").doc(request.auth.uid);
@@ -65,7 +72,11 @@ exports.createSemester = onCall(
         throw new HttpsError("not-found", "Perfil do usuário não encontrado");
       }
 
-      const semestresSnap = await transaction.get(semestresRef.limit(MAX_SEMESTERS));
+      const semestresSnap = await transaction.get(semestresRef.limit(initialize ? 1 : MAX_SEMESTERS));
+      if (initialize && semestresSnap.size > 0) {
+        const existing = semestresSnap.docs[0];
+        return { id: existing.id, nome: existing.data().nome ?? "Semestre sem nome", created: false };
+      }
       if (semestresSnap.docs.some(doc => normalizeSemesterPeriod(doc.data().nome) === nome)) {
         throw new HttpsError("already-exists", "Este semestre já está cadastrado.");
       }
@@ -75,7 +86,7 @@ exports.createSemester = onCall(
 
       transaction.create(semestreRef, { nome, createdAt: FieldValue.serverTimestamp() });
       transaction.update(userRef, { semesterCreationRevision: FieldValue.increment(1) });
-      return { id: semestreRef.id, nome };
+      return { id: semestreRef.id, nome, created: true };
     });
   }
 );

@@ -2,7 +2,7 @@
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
 import { functions } from "../firebase/functions.js";
-import { collection, getDocs, getDocsFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { collection, getDocsFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { createMateriaElement } from "../js/materiaForm.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
@@ -29,10 +29,10 @@ export function setSemesterSaving(value) {
   updateSaveButton();
 }
 
-export function resetSemesterForm() {
+export function resetSemesterForm({ preserveDraft = false } = {}) {
   loadVersion++;
   activeSemester = null;
-  materiasContainer.replaceChildren(createMateriaElement(1));
+  if (!preserveDraft) materiasContainer.replaceChildren(createMateriaElement(1));
   window.calcularTudo();
   setFormLoading(false);
 }
@@ -50,7 +50,7 @@ export function getSemesterIdForSave() {
 
 export async function getSemesters(uid) {
   const ref = collection(db, "usuarios", uid, "semestres");
-  const snap = await getDocs(ref);
+  const snap = await getDocsFromServer(ref);
 
   return snap.docs.map(doc => ({
     id: doc.id,
@@ -63,8 +63,13 @@ export async function addSemester(nome) {
   return response.data;
 }
 
-export async function carregarMaterias(uid, semestreId) {
-  resetSemesterForm();
+export async function initializeSemester() {
+  const response = await createSemester({ initialize: true });
+  return response.data;
+}
+
+export async function carregarMaterias(uid, semestreId, { preserveDraft = false, knownEmpty = false } = {}) {
+  resetSemesterForm({ preserveDraft });
   setFormLoading(true);
   const version = loadVersion;
   const isCurrent = () => loadVersion === version && auth.currentUser?.uid === uid;
@@ -73,12 +78,12 @@ export async function carregarMaterias(uid, semestreId) {
 
   try {
     const ref = collection(db, "usuarios", uid, "semestres", semestreId, "materias");
-    const snap = await getDocsFromServer(ref);
+    const docs = knownEmpty ? [] : (await getDocsFromServer(ref)).docs;
     if (!isCurrent()) return false;
 
-    const docs = [...snap.docs].sort((a, b) => a.id.localeCompare(b.id, "pt-BR", { numeric: true }));
     if (docs.length > 0) {
-      const fields = docs.map((doc, index) => {
+      const sorted = [...docs].sort((a, b) => a.id.localeCompare(b.id, "pt-BR", { numeric: true }));
+      const fields = sorted.map((doc, index) => {
         const element = createMateriaElement(index + 1, doc.data());
         element.dataset.materiaId = doc.id;
         return element;

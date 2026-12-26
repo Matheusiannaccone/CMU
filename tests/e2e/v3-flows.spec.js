@@ -370,13 +370,10 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   const select = page.locator("#semestreSelect");
   await expect(select).toBeVisible();
   await expect(select).toBeEnabled();
-  await fillMateria(page, 1, { nome: "Rascunho", ac1: "7" });
-  await clickAndAcceptAlert(
-    page, "#salvarNotasBtn", "Selecione ou crie um semestre antes de salvar suas notas."
-  );
-  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho");
-  await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("7");
-  expect((await semesters.get()).empty).toBe(true);
+  const initialized = await semesters.get();
+  expect(initialized.size).toBe(1);
+  await expect(select).toHaveValue(initialized.docs[0].id);
+  expect((await initialized.docs[0].ref.collection("materias").get()).empty).toBe(true);
   expect((await semesters.parent.collection("medias").get()).empty).toBe(true);
 
   const first = await addSemester(page, "2024/1");
@@ -412,6 +409,78 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Física");
 });
 
+test("permite repetir falhas de consulta e criação sem perder o rascunho", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("primeiro-com-falha");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  let attempts = 0;
+  await page.route("**/firestore/carregarSemestres.js", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace("async function getSemesters(uid) {", `
+      async function getSemesters(uid) {
+        if (!window.__failedSemesterList) {
+          window.__failedSemesterList = true;
+          throw new Error("Falha de consulta simulada");
+        }`);
+    await route.fulfill({ response, body });
+  });
+  await page.route("**/createSemester", route => {
+    if (route.request().method() !== "POST") return route.continue();
+    return ++attempts === 1 ? route.abort() : route.continue();
+  });
+  await login(page, credentials.email, credentials.password);
+  const retry = page.locator("#retrySemestersBtn");
+  await expect(retry).toBeVisible();
+  await expect(page.locator("#msg")).toHaveText("Não foi possível consultar seus semestres. Tente novamente.");
+  expect(attempts).toBe(0);
+
+  await fillMateria(page, 1, { nome: "Rascunho", ac1: "7" });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Selecione ou crie um semestre antes de salvar suas notas.");
+  await retry.click();
+  await expect(retry).toBeVisible();
+  await expect(page.locator("#msg")).toHaveText("Não foi possível criar o primeiro semestre. Tente novamente.");
+  expect((await semesters.get()).empty).toBe(true);
+  await retry.click();
+  const select = page.locator("#semestreSelect");
+  await expect(select).toBeEnabled();
+  const id = await select.inputValue();
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho");
+  await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("7");
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  expect((await semesters.doc(id).collection("materias").doc("materia1").get()).data())
+    .toMatchObject({ nome: "Rascunho", ac1: 7 });
+});
+
+test("duas abas criam apenas um primeiro semestre e recargas reutilizam o ID", async ({ page, context, cleanupUids }) => {
+  const credentials = uniqueCredentials("primeiro-concorrente");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  const queued = [];
+  let requests = 0;
+  await context.route("**/createSemester", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    requests++;
+    queued.push(route);
+    if (queued.length === 2) await Promise.all(queued.splice(0).map(call => call.continue()));
+  });
+  await login(page, credentials.email, credentials.password);
+  const peer = await context.newPage();
+  await peer.goto("/index.html");
+  const select = page.locator("#semestreSelect");
+  const peerSelect = peer.locator("#semestreSelect");
+  await expect(select).toBeEnabled();
+  await expect(peerSelect).toBeEnabled();
+  const id = await select.inputValue();
+  await expect(peerSelect).toHaveValue(id);
+  await Promise.all([page.reload(), peer.reload()]);
+  await expect(select).toHaveValue(id);
+  await expect(peerSelect).toHaveValue(id);
+  expect((await semesters.get()).size).toBe(1);
+  expect(requests).toBe(2);
+});
+
 test("recusa duplicatas e períodos futuros e preserva documentos antigos", async ({ page, cleanupUids }) => {
   const credentials = uniqueCredentials("periodos");
   const user = await createUser(credentials);
@@ -425,6 +494,7 @@ test("recusa duplicatas e períodos futuros e preserva documentos antigos", asyn
   const legacy = {
     old1: { nome: `${year - 1}/1` },
     old2: { nome: ` ${year - 1} - 01 ` },
+    historic: { nome: "2000/1" },
     future: { nome: `${year + 2}/1` },
   };
   for (const [id, data] of Object.entries(legacy)) await semesters.doc(id).set(data);
@@ -432,12 +502,23 @@ test("recusa duplicatas e períodos futuros e preserva documentos antigos", asyn
   await login(page, credentials.email, credentials.password);
   const select = page.locator("#semestreSelect");
   await expect(select.locator('option[value="future"]')).toHaveCount(1);
+  await select.selectOption("historic");
+  await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
+  await fillMateria(page, 1, { nome: "Matéria antiga" });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  expect((await semesters.doc("historic").collection("materias").doc("materia1").get()).data()?.nome)
+    .toBe("Matéria antiga");
   page.once("dialog", dialog => dialog.accept(` ${year - 1} / 01 `));
   await select.selectOption("add");
   await expect(page.locator("#msg")).toHaveText("Este semestre já está cadastrado.");
   page.once("dialog", dialog => dialog.accept(`${year + 1}/1`));
   await select.selectOption("add");
   await expect(page.locator("#msg")).toHaveText("Não é possível cadastrar um semestre futuro.");
+  for (const name of ["1999/2", `${year - 11}/1`]) {
+    page.once("dialog", dialog => dialog.accept(name));
+    await select.selectOption("add");
+    await expect(page.locator("#msg")).toHaveText(`Não é possível cadastrar semestres anteriores a ${year - 10}.`);
+  }
   await addSemester(page, `${year}/${period}`);
 
   const session = await signInWithPassword(credentials.email, credentials.password);
@@ -447,7 +528,7 @@ test("recusa duplicatas e períodos futuros e preserva documentos antigos", asyn
     body: JSON.stringify({ data: { nome: `${year} - 0${period}` } }),
   });
   expect((await response.json()).error?.status).toBe("ALREADY_EXISTS");
-  expect((await semesters.get()).size).toBe(4);
+  expect((await semesters.get()).size).toBe(5);
   for (const [id, data] of Object.entries(legacy)) {
     expect((await semesters.doc(id).get()).data()).toEqual(data);
   }

@@ -5,6 +5,7 @@ import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/fi
 import {
   getSemesters,
   addSemester,
+  initializeSemester,
   carregarMaterias,
   MAX_SEMESTERS,
   resetSemesterForm
@@ -28,6 +29,7 @@ const removerMateriaBtn = document.getElementById("removerMateriaBtn");
 const calcularAFBtn = document.getElementById("calcularAFBtn");
 const msgEl = document.getElementById("msg");
 const semestreSelect = document.getElementById("semestreSelect");
+const retrySemestersBtn = document.getElementById("retrySemestersBtn");
 
 
 if (adicionarMateriaBtn) {
@@ -63,34 +65,67 @@ let sessionVersion = 0;
 let semesters = [];
 let selectedSemesterId = "";
 let selectionVersion = 0;
+let sessionUid = null;
 
 onAuthStateChanged(auth, async (user) => {
   const session = ++sessionVersion;
   selectionVersion++;
   semesters = [];
   selectedSemesterId = "";
-  resetSemesterForm();
+  resetSemesterForm({ preserveDraft: sessionUid === null });
+  sessionUid = user?.uid ?? null;
   msgEl.textContent = "";
   msgEl.classList.remove("visible");
   semestreSelect.hidden = !user;
   semestreSelect.disabled = true;
+  retrySemestersBtn.hidden = true;
   renderSemesters();
-  if (!user) return;
+  if (user) await loadUserSemesters(session, user.uid);
+});
 
+retrySemestersBtn.addEventListener("click", () => {
+  if (auth.currentUser) void loadUserSemesters(sessionVersion, auth.currentUser.uid);
+});
+
+async function loadUserSemesters(session, uid) {
+  retrySemestersBtn.hidden = true;
+  clearTimeout(msgTimeout);
+  msgEl.textContent = "";
+  msgEl.classList.remove("visible");
+  let list;
   try {
-    const list = await getSemesters(user.uid);
-    if (!isCurrentSession(session, user.uid)) return;
+    list = await getSemesters(uid);
+  } catch (error) {
+    if (!isCurrentSession(session, uid)) return;
+    console.error("Erro ao carregar semestres:", error);
+    mostrarMensagem("Não foi possível consultar seus semestres. Tente novamente.", true);
+    retrySemestersBtn.hidden = false;
+    return;
+  }
+  if (!isCurrentSession(session, uid)) return;
 
+  const existing = list.find(semester => semester.id === "semestre-unico") ?? list[0];
+  if (existing) {
     semesters = list;
     semestreSelect.disabled = false;
-    await selectSemester(user.uid,
-      list.find(semester => semester.id === "semestre-unico")?.id ?? list[0]?.id ?? "");
-  } catch (error) {
-    if (!isCurrentSession(session, user.uid)) return;
-    console.error("Erro ao carregar semestres:", error);
-    mostrarMensagem("Não foi possível listar os semestres. Atualize a página para tentar novamente.", true);
+    await selectSemester(uid, existing.id, { preserveDraft: true });
+    return;
   }
-});
+
+  try {
+    const first = await initializeSemester();
+    if (!isCurrentSession(session, uid)) return;
+
+    semesters = [first];
+    await selectSemester(uid, first.id, { preserveDraft: true, knownEmpty: first.created });
+    if (isCurrentSession(session, uid)) semestreSelect.disabled = false;
+  } catch (error) {
+    if (!isCurrentSession(session, uid)) return;
+    console.error("Erro ao criar o primeiro semestre:", error);
+    mostrarMensagem("Não foi possível criar o primeiro semestre. Tente novamente.", true);
+    retrySemestersBtn.hidden = false;
+  }
+}
 
 function isCurrentSession(session, uid) {
   return session === sessionVersion && auth.currentUser?.uid === uid;
@@ -287,14 +322,14 @@ function renderSemesters() {
   semestreSelect.value = selectedSemesterId;
 }
 
-async function selectSemester(uid, id) {
+async function selectSemester(uid, id, loadOptions) {
   const selection = ++selectionVersion;
   selectedSemesterId = id;
   renderSemesters();
   if (!id) return;
 
   try {
-    await carregarMaterias(uid, id);
+    await carregarMaterias(uid, id, loadOptions);
   } catch (error) {
     if (selection !== selectionVersion || auth.currentUser?.uid !== uid) return;
     selectedSemesterId = "";

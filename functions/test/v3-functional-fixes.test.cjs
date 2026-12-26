@@ -51,7 +51,7 @@ function loadFunctions(overrides = {}) {
       get: async ref => {
         if (ref.count === undefined) return { exists: true };
         const names = (overrides.semesters?.[ref.path] ?? []).slice(0, ref.count);
-        return { size: names.length, docs: names.map(nome => ({ data: () => ({ nome }) })) };
+        return { size: names.length, docs: names.map((nome, i) => ({ id: `legacy-${i}`, data: () => ({ nome }) })) };
       },
       create: (ref, data) => calls.semesterWrites.push({ path: ref.path, nome: data.nome }),
       update() {},
@@ -128,11 +128,46 @@ for (const [now, current, previous, future] of [
       message: "Não é possível cadastrar um semestre futuro.",
     });
     await assert.rejects(create("2030/1"), { code: "invalid-argument" });
-    await create(current);
+    const automatic = await handlers.createSemester({ auth: { uid: "user-a" }, data: { initialize: true } });
+    assert.equal(automatic.nome, current);
     await create(previous);
     assert.deepEqual(calls.semesterWrites.map(write => write.nome), [current, previous]);
   });
 }
+
+for (const [now, minYear] of [
+  ["2028-01-01T02:59:59Z", 2017],
+  ["2028-01-01T03:00:00Z", 2018],
+  ["2010-07-01T03:00:00Z", 2000],
+]) {
+  test(`createSemester aplica o ano mínimo ${minYear} em ${now}`, async () => {
+    const { handlers, calls } = loadFunctions({ now });
+    const create = nome => handlers.createSemester({ auth: { uid: "user-a" }, data: { nome } });
+    for (const nome of [`${minYear - 1}/2`, "1999/2"]) {
+      await assert.rejects(create(nome), {
+        code: "invalid-argument",
+        message: `Não é possível cadastrar semestres anteriores a ${minYear}.`,
+      });
+    }
+    if (minYear > 2000) await assert.rejects(create("2000/1"), { code: "invalid-argument" });
+    await create(`${minYear}/1`);
+    assert.deepEqual(calls.semesterWrites.map(write => write.nome), [`${minYear}/1`]);
+  });
+}
+
+test("initialize mantém o semestre antigo após a virada do período e exige autenticação", async () => {
+  const { handlers, calls } = loadFunctions({
+    now: "2028-01-01T03:00:00Z",
+    semesters: { "usuarios/user-a/semestres": ["2000/1"] },
+  });
+  const data = { initialize: true };
+  await assert.rejects(handlers.createSemester({ data }), { code: "unauthenticated" });
+  const result = await handlers.createSemester({ auth: { uid: "user-a" }, data });
+  assert.equal(result.id, "legacy-0");
+  assert.equal(result.nome, "2000/1");
+  assert.equal(result.created, false);
+  assert.equal(calls.semesterWrites.length, 0);
+});
 
 test("createSemester normaliza o período, preserva duplicatas legadas e compara por UID", async () => {
   const { handlers, calls } = loadFunctions({
