@@ -55,7 +55,8 @@ function createStore({ concurrent = false } = {}) {
             }
             return { exists: () => exists };
           },
-          set(ref, data) { writes.push([ref, data]); }
+          set(ref, data) { writes.push([ref, data]); },
+          delete(ref) { writes.push([ref]); }
         });
         if (reads.some(([key, version]) => versions.get(key) !== version)) {
           retries++;
@@ -85,7 +86,11 @@ function createClient(store, names, average = "-") {
   const button = { disabled: false, addEventListener() {} };
   const elements = {
     salvarNotasBtn: button,
-    materiasContainer: { querySelectorAll: () => names.map(nome => ({ nome })) },
+    materiasContainer: {
+      querySelectorAll: () => names.map(subject => typeof subject === "string"
+        ? { nome: subject, dataset: {} }
+        : subject)
+    },
     mediaGeral: { textContent: average }
   };
 
@@ -101,7 +106,8 @@ function createClient(store, names, average = "-") {
     getDocsFromServer: store.getDocsFromServer,
     runTransaction: store.runTransaction,
     writeBatch: store.writeBatch,
-    getSemesterIdForSave: async () => "semestre-unico",
+    setSemesterSaving: value => { button.disabled = value; },
+    getSemesterIdForSave: () => "semestre-unico",
     performance: { now: () => 0 },
     operationDuration: () => 100,
     trackOperationFailure() {},
@@ -132,15 +138,16 @@ test("two clients observing an empty semester emit only one first_save and clean
   assert.equal(store.documents.get(averagePath).mediaGeral, 8);
 });
 
-test("legacy subjects count as an existing semester even without materia1", async () => {
+test("editing a loaded legacy subject preserves its document ID", async () => {
   const store = createStore();
   store.documents.set(subjectPath("legacy"), { nome: "Antiga" });
-  const client = createClient(store, ["Atual"]);
+  const client = createClient(store, [{ nome: "Atual", dataset: { materiaId: "legacy" } }]);
 
   await client.save();
 
   assert.deepEqual(client.types(), ["update_existing"]);
-  assert.deepEqual([...store.documents.keys()], [subjectPath("materia1")]);
+  assert.deepEqual([...store.documents.keys()], [subjectPath("legacy")]);
+  assert.equal(store.documents.get(subjectPath("legacy")).nome, "Atual");
 });
 
 test("a rejected first transaction emits no success and leaves the next client eligible", async () => {

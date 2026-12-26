@@ -8,7 +8,7 @@ import {
   runTransaction,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { getSemesterIdForSave } from "./carregarSemestres.js";
+import { getSemesterIdForSave, setSemesterSaving } from "./carregarSemestres.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import {
   MateriaValidationError,
@@ -44,15 +44,14 @@ async function commitSemesterBatches(existingDocs, currentIds, firstBatch) {
 
 async function saveSemester(materiasRef, subjectWrites, averageWrite) {
   let existing = await getDocsFromServer(materiasRef);
-  const writes = averageWrite ? [...subjectWrites, averageWrite] : subjectWrites;
-
   if (existing.empty) {
     const firstSave = await runTransaction(db, async transaction => {
-      // Todo salvamento contém materia1. Sua criação arbitra o primeiro salvamento.
+      // Em um semestre novo, os clientes começam pelo mesmo ID: materia1.
       const firstSubject = await transaction.get(subjectWrites[0].ref);
       if (firstSubject.exists()) return false;
 
-      for (const { ref, data } of writes) transaction.set(ref, data);
+      for (const { ref, data } of subjectWrites) transaction.set(ref, data);
+      writeAverage(transaction, averageWrite);
       return true;
     });
     if (firstSave) return "first_save";
@@ -62,9 +61,15 @@ async function saveSemester(materiasRef, subjectWrites, averageWrite) {
   }
 
   const batch = writeBatch(db);
-  for (const { ref, data } of writes) batch.set(ref, data);
+  for (const { ref, data } of subjectWrites) batch.set(ref, data);
+  writeAverage(batch, averageWrite);
   await commitSemesterBatches(existing.docs, subjectWrites.map(({ ref }) => ref.id), batch);
   return "update_existing";
+}
+
+function writeAverage(writer, { ref, data }) {
+  if (data) writer.set(ref, data);
+  else writer.delete(ref);
 }
 
 // ---------------- EVENTO ----------------
@@ -82,19 +87,20 @@ async function salvarNotas() {
     alert("Você precisa estar logado para salvar.");
     return;
   }
+  const semestreId = getSemesterIdForSave();
+  if (!semestreId) return;
 
   try {
     const materias = materiasContainer.querySelectorAll(".materia");
     if (materias.length === 0) return;
     const materiasValidadas = Array.from(materias, (materia, position) => ({
-      index: position + 1,
+      element: materia,
       data: validateMateriaElement(materia, position + 1),
     }));
 
-    salvarBtn.disabled = true;
+    setSemesterSaving(true);
     const startedAt = performance.now();
 
-    const semestreId = await getSemesterIdForSave();
     const materiasRef = collection(
       db,
       "usuarios",
@@ -103,33 +109,41 @@ async function salvarNotas() {
       semestreId,
       "materias"
     );
-    const subjectWrites = materiasValidadas.map(({ index, data }) => ({
-      ref: doc(materiasRef, `materia${index}`),
-      data
-    }));
+    const occupiedIds = new Set(materiasValidadas.map(({ element }) => element.dataset.materiaId));
+    let nextIndex = 1;
+    const subjectWrites = materiasValidadas.map(({ element, data }) => {
+      let id = element.dataset.materiaId;
+      if (!id) {
+        while (occupiedIds.has(`materia${nextIndex}`)) nextIndex++;
+        id = `materia${nextIndex++}`;
+      }
+      return { ref: doc(materiasRef, id), data, element, id };
+    });
 
     // ---------- SALVAR MÉDIA GERAL ----------
     const mediaGeral = mediaGeralEl.textContent;
-    const averageWrite = mediaGeral && mediaGeral !== "-" ? {
+    const averageWrite = {
       ref: doc(db, "usuarios", user.uid, "medias", semestreId),
-      data: { semestre: semestreId, mediaGeral: Number(mediaGeral) }
-    } : null;
+      data: mediaGeral && mediaGeral !== "-"
+        ? { semestre: semestreId, mediaGeral: Number(mediaGeral) }
+        : null
+    };
 
     const saveType = await saveSemester(materiasRef, subjectWrites, averageWrite);
+    for (const { element, id } of subjectWrites) element.dataset.materiaId = id;
     void trackEvent("save_grades", { save_type: saveType, duration_ms: operationDuration(startedAt) });
-    alert("Notas e média geral salvas com sucesso.");
+    if (auth.currentUser === user) alert("Notas e média geral salvas com sucesso.");
   } catch (err) {
     console.error("Erro ao salvar notas:", err);
+    if (auth.currentUser !== user) return;
 
     if (err instanceof MateriaValidationError) {
       alert(err.message);
-    } else if (err.code === "functions/failed-precondition") {
-      alert("Esta conta possui mais de um semestre e requer revisão antes de salvar.");
     } else {
       trackOperationFailure("save_semester", err);
       alert(err.message || "Não foi possível salvar as notas.");
     }
   } finally {
-    salvarBtn.disabled = false;
+    setSemesterSaving(false);
   }
 }

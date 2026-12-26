@@ -50,7 +50,10 @@ function getNota(container, name) {
 }
 
 export async function calcularAF() {
+  const user = auth.currentUser;
+  const firstSubject = document.querySelector(".materia");
   const mediaMetaUsuario = await carregarMediaMetaUsuario();
+  if (user !== auth.currentUser || firstSubject !== document.querySelector(".materia")) return;
   try {
     preencherResultadosAF(mediaMetaUsuario);
   } catch (error) {

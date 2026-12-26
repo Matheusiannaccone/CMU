@@ -2,7 +2,7 @@ const path = require("node:path");
 const { createRequire } = require("node:module");
 const { randomUUID } = require("node:crypto");
 
-const PROJECT_ID = "calculadora-medias";
+const PROJECT_ID = "testes-3f44e";
 const AUTH_EMULATOR_HOST = "127.0.0.1:9099";
 const FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080";
 const HOSTING_URL = "http://127.0.0.1:5000";

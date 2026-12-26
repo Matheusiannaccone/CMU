@@ -39,7 +39,10 @@ const test = base.extend({
         ["www.google.com", "www.recaptcha.net"].includes(url.hostname) &&
         url.pathname.includes("recaptcha");
 
-      if (isRecaptcha) {
+      const isAnalyticsOrAds = /(^|\.)(google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com)$/.test(url.hostname)
+        || ["firebaseinstallations.googleapis.com", "firebase.googleapis.com"].includes(url.hostname);
+
+      if (isRecaptcha || isAnalyticsOrAds) {
         await route.abort("blockedbyclient");
         return;
       }

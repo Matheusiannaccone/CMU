@@ -37,6 +37,13 @@ async function loginSuccessfully(page, analytics) {
   await expect(page.locator("#logoutBtn")).toBeVisible();
 }
 
+async function createSemester(page) {
+  await page.locator("#semestreSelect").selectOption("add");
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText("2026/1");
+  await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
+  return page.locator("#semestreSelect").inputValue();
+}
+
 async function save(page, analytics, type) {
   await analytics.one("save_grades", () => page.locator("#salvarNotasBtn").click(), { save_type: type });
 }
@@ -49,7 +56,7 @@ async function navigation(page, analytics, selector, area, destination) {
 
 test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async ({ page, context, analytics: a }) => {
   console.log("Jornada 1: aquisição, calculadora e navegação");
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=cmu_divulgacao#CMU_PRIVATE_NAME_CANARY");
   expect(a.events.some(e => e._fv === "1")).toBeTruthy();
   expect(a.events.some(e => e._ss === "1")).toBeTruthy();
@@ -92,12 +99,14 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await registerSuccessfully(page, a);
   const user = await auth.getUserByEmail(a.credentials.email);
   console.log("Jornada 1: salvamento concorrente e persistência");
+  const semesterId = await createSemester(page);
   await fillGrades(page);
   // Two tabs of the same person both observe the collection empty before either writes.
   const peer = await context.newPage();
   peer.on("dialog", dialog => dialog.accept());
   await peer.goto("/index.html");
   await expect(peer.locator("#logoutBtn")).toBeVisible();
+  await expect(peer.locator("#salvarNotasBtn")).toBeEnabled();
   await fillGrades(peer);
   await page.evaluate(() => { window.__saveBarrier = true; });
   await peer.evaluate(() => { window.__saveBarrier = true; });
@@ -112,7 +121,7 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await save(page, a, "update_existing");
   await page.locator("#removerMateriaBtn").click();
   await save(page, a, "update_existing");
-  const subjects = db.collection("usuarios").doc(user.uid).collection("semestres").doc("semestre-unico").collection("materias");
+  const subjects = db.collection("usuarios").doc(user.uid).collection("semestres").doc(semesterId).collection("materias");
   expect((await subjects.get()).docs.map(d => d.id)).toEqual(["materia1"]);
   await a.goto("/index.html");
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("CMU_PRIVATE_SUBJECT_CANARY");
@@ -146,10 +155,9 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await a.one("firestore_permission_denied", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester" });
   await a.fault("getDocsFromServer", "deadline-exceeded");
   await a.one("network_failure", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester", failure_type: "timeout" });
-  await a.one("firestore_permission_denied", () => page.evaluate(async () => {
-    const { carregarMaterias } = await import("/firestore/carregarSemestres.js");
-    await carregarMaterias("semestre-nao-autorizado-e2e");
-  }), { operation: "load_semester" });
+  await a.fault("getDocsFromServer", "permission-denied");
+  await a.one("firestore_permission_denied", () =>
+    page.locator("#semestreSelect").dispatchEvent("change"), { operation: "load_semester" });
   expect(a.events.some(e => e.en === "semester_load_performance" && e["ep.result"] === "failure")).toBeTruthy();
   await a.fault("signOut", "auth/internal-error");
   await a.one("logout_failure", () => page.locator("#logoutBtn").click());
@@ -233,12 +241,13 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
 });
 
 test("usuário 2 — cadastra, calcula e salva uma vez", async ({ page, analytics: a }) => {
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html", { referer: "https://www.google.com/search?q=cmu" });
   expect(a.events.some(e => e.cs === "google" && e.cm === "organic")).toBeTruthy();
   await navigation(page, a, "#signupBtn", "header", "signup");
   await registration(page, a);
   await registerSuccessfully(page, a);
+  await createSemester(page);
   await fillGrades(page, 1, false);
   await save(page, a, "first_save");
   expect(a.count("as_calculation_used")).toBe(0);
@@ -257,7 +266,7 @@ test("usuário 3 — cadastra e sai sem salvar", async ({ page, analytics: a }) 
 });
 
 test("usuário 4 — visitante sem cadastro usa calculadora e AF", async ({ page, analytics: a }) => {
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html", { referer: "https://parceiro.example.test/artigo" });
   expect(a.events.some(e => e.cs === "external" && e.cm === "referral")).toBeTruthy();
   await fillGrades(page);

@@ -19,73 +19,39 @@ async function deleteUserAcademicData(uid) {
   await db.recursiveDelete(userRef);
 }
 
-// Resolve o único semestre de usuários comuns em ambiente confiável.
-exports.resolveSingleSemester = onCall(
+// Centraliza a criação e serializa as alterações de quantidade por usuário.
+const MAX_SEMESTERS = 20;
+
+exports.createSemester = onCall(
   { region: "southamerica-east1" },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Usuário não autenticado");
     }
 
-    if (request.auth.token.multiSemester === true) {
-      throw new HttpsError(
-        "failed-precondition",
-        "Esta conta utiliza o fluxo de múltiplos semestres"
-      );
+    const nome = request.data?.nome;
+    if (typeof nome !== "string" || !/^\d{4}\/[12]$/.test(nome)) {
+      throw new HttpsError("invalid-argument", 'Use o formato "aaaa/1" ou "aaaa/2".');
     }
 
-    const uid = request.auth.uid;
-    const createIfMissing = request.data?.createIfMissing === true;
-    const userRef = db.collection("usuarios").doc(uid);
+    const userRef = db.collection("usuarios").doc(request.auth.uid);
     const semestresRef = userRef.collection("semestres");
+    const semestreRef = semestresRef.doc();
 
     return db.runTransaction(async (transaction) => {
       const userSnap = await transaction.get(userRef);
-
       if (!userSnap.exists) {
         throw new HttpsError("not-found", "Perfil do usuário não encontrado");
       }
 
-      const semestresSnap = await transaction.get(semestresRef);
-
-      if (semestresSnap.size > 1) {
-        throw new HttpsError(
-          "failed-precondition",
-          "A conta possui mais de um semestre e requer revisão"
-        );
+      const semestresSnap = await transaction.get(semestresRef.limit(MAX_SEMESTERS));
+      if (semestresSnap.size >= MAX_SEMESTERS) {
+        throw new HttpsError("resource-exhausted", "Limite de 20 semestres atingido.");
       }
 
-      if (semestresSnap.size === 1) {
-        const semestreId = semestresSnap.docs[0].id;
-
-        transaction.set(userRef, { semestreUnicoId: semestreId }, { merge: true });
-
-        return {
-          semesterId: semestreId,
-          created: false,
-        };
-      }
-
-      if (!createIfMissing) {
-        return {
-          semesterId: null,
-          created: false,
-        };
-      }
-
-      const semestreId = "semestre-unico";
-      const semestreRef = semestresRef.doc(semestreId);
-
-      transaction.set(semestreRef, {
-        nome: "Semestre atual",
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      transaction.set(userRef, { semestreUnicoId: semestreId }, { merge: true });
-
-      return {
-        semesterId: semestreId,
-        created: true,
-      };
+      transaction.create(semestreRef, { nome, createdAt: FieldValue.serverTimestamp() });
+      transaction.update(userRef, { semesterCreationRevision: FieldValue.increment(1) });
+      return { id: semestreRef.id, nome };
     });
   }
 );

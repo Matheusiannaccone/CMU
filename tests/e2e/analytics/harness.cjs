@@ -112,7 +112,8 @@ const test = base.extend({
 
           await route.abort();
         } else {
-          await route.continue();
+          // Observe the SDK payload without sending synthetic events to Google.
+          await route.fulfill({ status: 204 });
         }
       } else if (url.hostname === "firebase.googleapis.com") {
         await route.fulfill({ json: { appId: "1:833565327154:web:58eee68ac5b81fdb71612b", measurementId: MEASUREMENT } });

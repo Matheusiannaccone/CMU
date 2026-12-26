@@ -6,12 +6,8 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    function canUseMultipleSemesters() {
-      return request.auth != null && request.auth.token.multiSemester == true;
-    }
-
-    function isSingleSemester(userId, semestreId) {
-      return get(/databases/$(database)/documents/usuarios/$(userId)).data.semestreUnicoId == semestreId;
+    function semesterExists(userId, semestreId) {
+      return exists(/databases/$(database)/documents/usuarios/$(userId)/semestres/$(semestreId));
     }
 
 
@@ -20,22 +16,20 @@ service cloud.firestore {
       
       allow read: if isOwner(userId);
       allow create: if isOwner(userId)
-                    && !request.resource.data.keys().hasAny(['semestreUnicoId']);
+                    && !request.resource.data.keys().hasAny(['semestreUnicoId', 'semesterCreationRevision']);
       allow update: if isOwner(userId)
                     && !request.resource.data.diff(resource.data).affectedKeys()
-                      .hasAny(['semestreUnicoId']);
+                      .hasAny(['semestreUnicoId', 'semesterCreationRevision']);
       allow delete: if false;
 
       // -------------------- SEMESTRES --------------------
       match /semestres/{semestreId} {
-        allow read: if isOwner(userId)
-                    && (canUseMultipleSemesters() || isSingleSemester(userId, semestreId));
-        allow create, update, delete: if isOwner(userId) && canUseMultipleSemesters();
+        allow read: if isOwner(userId);
 
         // -------------------- MATERIAS --------------------
         match /materias/{materiaId} {
-          allow read, write: if isOwner(userId)
-                             && (canUseMultipleSemesters() || isSingleSemester(userId, semestreId));
+          allow read: if isOwner(userId);
+          allow write: if isOwner(userId) && semesterExists(userId, semestreId);
         }
       }
 
@@ -43,7 +37,7 @@ service cloud.firestore {
       match /medias/{semestreId} {
         allow read: if isOwner(userId);
         allow write: if isOwner(userId)
-                     && (canUseMultipleSemesters() || isSingleSemester(userId, semestreId));
+                     && semesterExists(userId, semestreId);
       }
     }
   }

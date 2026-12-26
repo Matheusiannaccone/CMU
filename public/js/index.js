@@ -5,8 +5,9 @@ import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.1/fi
 import {
   getSemesters,
   addSemester,
-  hasMultiSemesterAccess,
-  initializeSingleSemester
+  carregarMaterias,
+  MAX_SEMESTERS,
+  resetSemesterForm
 } from "../firestore/carregarSemestres.js";
 import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
@@ -42,7 +43,7 @@ if (calcularAFBtn) {
     trackCalculatorStart();
     try {
       const minimumMode = await calcularAF();
-      void trackEvent("calculate_af", { minimum_mode: minimumMode });
+      if (minimumMode) void trackEvent("calculate_af", { minimum_mode: minimumMode });
     } catch (error) {
       console.error("Erro ao calcular AF:", error);
     } finally {
@@ -58,47 +59,41 @@ function trackCalculatorStart() {
 }
 
 // ---------------- AUTH STATE ----------------
+let sessionVersion = 0;
+let semesters = [];
+let selectedSemesterId = "";
+let selectionVersion = 0;
+
 onAuthStateChanged(auth, async (user) => {
-  if (!user) {
-    hideSemesterUI();
-    return;
-  }
+  const session = ++sessionVersion;
+  selectionVersion++;
+  semesters = [];
+  selectedSemesterId = "";
+  resetSemesterForm();
+  msgEl.textContent = "";
+  msgEl.classList.remove("visible");
+  semestreSelect.hidden = !user;
+  semestreSelect.disabled = true;
+  renderSemesters();
+  if (!user) return;
 
   try {
-    if (await hasMultiSemesterAccess(user, true)) {
-      showSemesterUI();
-      await carregarSemestres();
-    } else {
-      hideSemesterUI();
-      await initializeSingleSemester();
-    }
-  } catch (err) {
-    console.error("Erro ao configurar semestres:", err);
-    hideSemesterUI();
+    const list = await getSemesters(user.uid);
+    if (!isCurrentSession(session, user.uid)) return;
 
-    if (err.code === "functions/failed-precondition") {
-      mostrarMensagem(
-        "Esta conta possui mais de um semestre e requer revisão antes de continuar.",
-        true
-      );
-    } else {
-      mostrarMensagem("Não foi possível carregar os dados salvos.", true);
-    }
+    semesters = list;
+    semestreSelect.disabled = false;
+    await selectSemester(user.uid,
+      list.find(semester => semester.id === "semestre-unico")?.id ?? list[0]?.id ?? "");
+  } catch (error) {
+    if (!isCurrentSession(session, user.uid)) return;
+    console.error("Erro ao carregar semestres:", error);
+    mostrarMensagem("Não foi possível listar os semestres. Atualize a página para tentar novamente.", true);
   }
 });
 
-function hideSemesterUI() {
-  if (!semestreSelect) return;
-
-  semestreSelect.hidden = true;
-  semestreSelect.disabled = true;
-}
-
-function showSemesterUI() {
-  if (!semestreSelect) return;
-
-  semestreSelect.hidden = false;
-  semestreSelect.disabled = false;
+function isCurrentSession(session, uid) {
+  return session === sessionVersion && auth.currentUser?.uid === uid;
 }
 
 
@@ -275,72 +270,72 @@ function mostrarMensagem(texto, erro = false) {
   }, 3000);
 }
 
-async function carregarSemestres(selectedId = null) {
-  semestreSelect.innerHTML = `
-    <option value="" disabled selected>Selecione o semestre</option>
-    <option value="add">➕ Adicionar semestre</option>
-  `;
+function renderSemesters() {
+  semestreSelect.replaceChildren(new Option("Selecione o semestre", ""));
+  semestreSelect.options[0].disabled = true;
+
+  for (const semester of semesters) {
+    semestreSelect.add(new Option(semester.nome, semester.id));
+  }
+
+  const atLimit = semesters.length >= MAX_SEMESTERS;
+  const addOption = new Option(atLimit ? "Limite de 20 semestres atingido" : "➕ Adicionar semestre", "add");
+  // IDs novos são gerados pelo Firestore. Use a identidade da opção mesmo para IDs legados.
+  addOption.dataset.action = "add";
+  addOption.disabled = atLimit;
+  semestreSelect.add(addOption);
+  semestreSelect.value = selectedSemesterId;
+}
+
+async function selectSemester(uid, id) {
+  const selection = ++selectionVersion;
+  selectedSemesterId = id;
+  renderSemesters();
+  if (!id) return;
 
   try {
-    const semestres = await getSemesters();
-
-    semestres.forEach(s => {
-      const opt = document.createElement("option");
-      opt.value = s.id;
-      opt.textContent = s.nome;
-      semestreSelect.appendChild(opt);
-    });
-
-    if (selectedId) {
-      semestreSelect.value = selectedId;
-    }
-  } catch (err) {
-    console.error(err);
-    mostrarMensagem("Erro ao carregar semestres.", true);
+    await carregarMaterias(uid, id);
+  } catch (error) {
+    if (selection !== selectionVersion || auth.currentUser?.uid !== uid) return;
+    selectedSemesterId = "";
+    renderSemesters();
+    console.error("Erro ao carregar matérias:", error);
+    mostrarMensagem("Não foi possível carregar as matérias. Selecione o semestre novamente.", true);
   }
 }
 
-if(semestreSelect){
-  semestreSelect.addEventListener("change", async () => {
-    if (semestreSelect.value !== "add") return;
+semestreSelect.addEventListener("change", async () => {
+  const user = auth.currentUser;
+  if (!user) return;
 
-    // 🔁 reset imediato para permitir novo clique
-    semestreSelect.value = "";
+  if (semestreSelect.selectedOptions[0]?.dataset.action !== "add") {
+    await selectSemester(user.uid, semestreSelect.value);
+    return;
+  }
 
-    if (!auth.currentUser) {
-      mostrarMensagem("Você precisa estar logado.", true);
-      return;
+  semestreSelect.value = selectedSemesterId;
+  if (semesters.length >= MAX_SEMESTERS) return;
+
+  const nome = prompt('Digite o semestre no formato aaaa/s (ex: 2025/1):')?.trim();
+  if (!nome) return;
+  if (!/^\d{4}\/[12]$/.test(nome)) {
+    mostrarMensagem('Formato inválido. Use "aaaa/1" ou "aaaa/2".', true);
+    return;
+  }
+
+  const session = sessionVersion;
+  semestreSelect.disabled = true;
+  try {
+    const created = await addSemester(nome);
+    if (!isCurrentSession(session, user.uid)) return;
+
+    semesters = [...semesters, created].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    await selectSemester(user.uid, created.id);
+  } catch (error) {
+    if (isCurrentSession(session, user.uid)) {
+      mostrarMensagem(error.message || "Erro ao adicionar semestre.", true);
     }
-
-    if (!await hasMultiSemesterAccess(auth.currentUser)) {
-      hideSemesterUI();
-      mostrarMensagem("Conta sem autorização para múltiplos semestres.", true);
-      return;
-    }
-
-    const entrada = prompt(
-      'Digite o semestre no formato aaaa/s (ex: 2025/1):'
-    );
-
-    if (!entrada) return;
-
-    const semestre = entrada.trim();
-    const regex = /^\d{4}\/[12]$/;
-
-    if (!regex.test(semestre)) {
-      mostrarMensagem(
-        'Formato inválido. Use "aaaa/1" ou "aaaa/2".',
-        true
-      );
-      return;
-    }
-
-    try {
-      const id = await addSemester(semestre);
-      await carregarSemestres(id);
-      mostrarMensagem("Semestre adicionado com sucesso.");
-    } catch (err) {
-      mostrarMensagem(err.message || "Erro ao adicionar semestre.", true);
-    }
-  });
-}
+  } finally {
+    if (isCurrentSession(session, user.uid)) semestreSelect.disabled = false;
+  }
+});
