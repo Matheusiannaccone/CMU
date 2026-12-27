@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { currentSemesterPeriod, globalAverage, semesterCompletion } = require("../../public/js/academicSummary.js");
+const { currentSemesterPeriod, globalAverage, initialSemester, semesterCompletion } = require("../../public/js/academicSummary.js");
 
 const complete = { ac1: 0, ac2: 8, af: 7, ag: 9 };
 
@@ -46,4 +46,27 @@ test("the academic period changes at midnight in São Paulo", () => {
   ]) {
     assert.equal(currentSemesterPeriod(new Date(time)), period);
   }
+});
+
+test("initial selection compares academic periods without reordering the list", () => {
+  const semesters = Object.freeze([
+    { id: "semestre-unico", nome: "Semestre atual", createdAt: 50 },
+    { id: "recent", nome: " 2024 - 02 ", createdAt: 10 },
+    { id: "older", nome: "2023/2", createdAt: 30 },
+    { id: "earlier-in-year", nome: "2024/1", createdAt: 40 },
+    { id: "duplicate", nome: "2024/2", createdAt: 20 },
+  ]);
+  assert.equal(initialSemester(semesters), semesters[1]);
+  assert.equal(initialSemester([semesters[2]]), semesters[2]);
+  assert.deepEqual(semesters.map(({ id }) => id), [
+    "semestre-unico", "recent", "older", "earlier-in-year", "duplicate",
+  ]);
+});
+
+test("initial selection keeps undated legacy semesters accessible", () => {
+  const legacy = { id: "semestre-unico", nome: "Semestre atual" };
+  const custom = { id: "old-id", nome: "Semestre sem nome" };
+  assert.equal(initialSemester([custom, legacy]), legacy);
+  assert.equal(initialSemester([custom]), custom);
+  assert.equal(initialSemester([]), undefined);
 });

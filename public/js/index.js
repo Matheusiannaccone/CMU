@@ -14,7 +14,7 @@ import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
 import { trackEvent } from "../firebase/analytics.js";
 import { ANONYMOUS_SUBJECT_LIMIT, AUTHENTICATED_SUBJECT_LIMIT } from "./config.js";
-import { normalizeSemesterPeriod } from "./academicSummary.js";
+import { initialSemester, normalizeSemesterPeriod } from "./academicSummary.js";
 import { setGlobalSemesters, startGlobalAverage } from "../firestore/mediaGlobal.js";
 
 let msgTimeout = null;
@@ -114,7 +114,7 @@ async function loadUserSemesters(session, uid) {
   }
   if (!isCurrentSession(session, uid)) return;
 
-  const existing = list.find(semester => semester.id === "semestre-unico") ?? list[0];
+  const existing = initialSemester(list);
   if (existing) {
     semesters = list;
     semestreSelect.disabled = false;

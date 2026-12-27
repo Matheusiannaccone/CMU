@@ -395,6 +395,7 @@ test("média global usa dados salvos, resolve legados e alterna modalidades sem 
     batch.set(semesters.doc(id), { nome: name });
     batch.set(averages.doc(id), average);
   }
+  batch.update(semesters.doc("semestre-unico"), { nome: "2027/2" });
   batch.set(averages.doc("semestre-unico"), { mediaGeral: 4 });
   batch.set(averages.doc("orphan"), { mediaGeral: 10, completo: true });
   batch.set(semesters.doc("semestre-unico").collection("materias").doc("materia1"), grades);
@@ -573,14 +574,77 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Cálculo");
   await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
   await page.reload();
-  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Cálculo");
+  await expect(select).toHaveValue(initialized.docs[0].id);
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   await page.locator("#logoutBtn").click();
   await expect(select).toBeVisible();
   await expect(select.locator("option")).toHaveText(["Selecione o semestre"]);
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   await login(page, credentials.email, credentials.password);
+  await expect(select).toHaveValue(initialized.docs[0].id);
   await select.selectOption(second);
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Física");
+});
+
+test("abre o período mais recente sem reordenar o seletor nem desfazer uma seleção manual", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("semestre-mais-recente");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  const year = Number(new Intl.DateTimeFormat("en-US", {
+    year: "numeric", timeZone: "America/Sao_Paulo",
+  }).format(new Date())) - 2;
+  const recent = `${year} - 02`;
+  const middle = `${year}/1`;
+  const older = `${year - 1}/2`;
+  for (const [id, nome, timestamp, subject, grade] of [
+    ["recent", recent, 1, "Matéria recente", 9],
+    ["older", older, 3, "Matéria antiga", 4],
+    ["middle", middle, 2, "Matéria intermediária", 7],
+  ]) {
+    await semesters.doc(id).set({ nome, createdAt: new Date(timestamp * 1000) });
+    await semesters.doc(id).collection("materias").doc("materia1").set({ nome: subject, ac1: grade });
+  }
+
+  let creationRequests = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url() === FUNCTIONS_EMULATOR_URL + "/createSemester") {
+      creationRequests++;
+    }
+  });
+  await login(page, credentials.email, credentials.password);
+  const select = page.locator("#semestreSelect");
+  const subject = page.locator('[name="materia1_nome"]');
+  const ac1 = page.locator('[name="materia1_nota1"]');
+  await expect(select).toHaveValue("recent");
+  await expect(subject).toHaveValue("Matéria recente");
+  await expect(ac1).toHaveValue("9");
+  const names = [recent, middle, older, "Semestre atual"].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  await expect(select.locator("option")).toHaveText(["Selecione o semestre", ...names, "➕ Adicionar semestre"]);
+
+  await select.selectOption("older");
+  await expect(subject).toHaveValue("Matéria antiga");
+  await ac1.fill("6");
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await expect(select).toHaveValue("older");
+  expect((await semesters.doc("older").collection("materias").doc("materia1").get()).data()?.ac1).toBe(6);
+  expect((await semesters.doc("recent").collection("materias").doc("materia1").get()).data()?.ac1).toBe(9);
+  expect(creationRequests).toBe(0);
+
+  const created = await addSemester(page, `${year - 1}/1`);
+  await expect(select).toHaveValue(created);
+  await expect(subject).toHaveValue("");
+  await page.reload();
+  await expect(select).toHaveValue("recent");
+  await expect(subject).toHaveValue("Matéria recente");
+  await page.locator("#logoutBtn").click();
+  await expect(select.locator("option")).toHaveText(["Selecione o semestre"]);
+  await login(page, credentials.email, credentials.password);
+  await expect(select).toHaveValue("recent");
+  await expect(subject).toHaveValue("Matéria recente");
+  expect(creationRequests).toBe(1);
+  expect((await semesters.get()).size).toBe(5);
 });
 
 test("permite repetir falhas de consulta e criação sem perder o rascunho", async ({ page, cleanupUids }) => {

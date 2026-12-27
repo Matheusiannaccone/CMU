@@ -26,6 +26,19 @@ export function normalizeSemesterPeriod(value) {
   return parts ? `${parts[1]}/${parts[2]}` : null;
 }
 
+export function initialSemester(semesters) {
+  let latest;
+  let latestPeriod = "";
+  for (const semester of semesters) {
+    const period = normalizeSemesterPeriod(semester.nome);
+    if (period && period > latestPeriod) {
+      latest = semester;
+      latestPeriod = period;
+    }
+  }
+  return latest ?? semesters.find(semester => semester.id === "semestre-unico") ?? semesters[0];
+}
+
 export function currentSemesterPeriod(now = new Date()) {
   const parts = calendar.formatToParts(now);
   const year = parts.find(part => part.type === "year").value;
