@@ -134,6 +134,10 @@ async function loadUserSemesters(session, uid) {
     if (isCurrentSession(session, uid)) semestreSelect.disabled = false;
   } catch (error) {
     if (!isCurrentSession(session, uid)) return;
+    if (error.code === "functions/not-found") {
+      location.href = "cadastro.html?completar=1";
+      return;
+    }
     console.error("Erro ao criar o primeiro semestre:", error);
     mostrarMensagem("Não foi possível criar o primeiro semestre. Tente novamente.", true);
     retrySemestersBtn.hidden = false;

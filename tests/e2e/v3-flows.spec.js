@@ -457,13 +457,13 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   cleanupUids.push(user.uid);
   const profile = db.collection("usuarios").doc(user.uid);
   const okMessage = "Notas e média geral salvas com sucesso.";
-  await page.route("**/firestore/salvarNotas.js", async route => {
-    const response = await route.fetch();
-    const source = (await response.text()).replace(
-      "async function saveSemester(materiasRef, subjectWrites, averageWrite) {",
-      `$& if (window.__failGradeSave) throw new Error("Falha de salvamento simulada");`
-    );
-    await route.fulfill({ response, body: source });
+  await page.route("**/saveSemesterGrades", async route => {
+    if (!await page.evaluate(() => window.__failGradeSave)) return route.continue();
+    await route.fulfill({
+      status: 500,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { error: { status: "INTERNAL", message: "Falha de salvamento simulada" } },
+    });
   });
   await login(page, credentials.email, credentials.password);
   const select = page.locator("#semestreSelect");
@@ -768,7 +768,12 @@ test("recusa duplicatas e períodos futuros e preserva documentos antigos", asyn
   expect((await response.json()).error?.status).toBe("ALREADY_EXISTS");
   expect((await semesters.get()).size).toBe(5);
   for (const [id, data] of Object.entries(legacy)) {
-    expect((await semesters.doc(id).get()).data()).toEqual(data);
+    const stored = (await semesters.doc(id).get()).data();
+    expect(stored).toEqual(id === "historic" ? {
+      ...data,
+      gradesRevision: 1,
+      lastGradesSave: { id: expect.any(String), type: "first_save" },
+    } : data);
   }
 });
 
@@ -1123,4 +1128,251 @@ test("salva, recarrega e edita doze matérias na ordem dos IDs e restaura o limi
   await expect(page.locator(".materia")).toHaveCount(1);
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   expect((await subjects.get()).size).toBe(11);
+});
+
+test("salvamento acadêmico valida autorização, revisão e estrutura no emulador", async ({ cleanupUids }) => {
+  const ownerCredentials = uniqueCredentials("grades-owner");
+  const otherCredentials = uniqueCredentials("grades-other");
+  const [owner, other] = await Promise.all([createUser(ownerCredentials), createUser(otherCredentials)]);
+  cleanupUids.push(owner.uid, other.uid);
+  const semester = db.collection("usuarios").doc(owner.uid).collection("semestres").doc("semestre-unico");
+  await semester.set({ nome: "Semestre atual" });
+  const { idToken: ownerToken } = await signInWithPassword(ownerCredentials.email, ownerCredentials.password);
+  const { idToken: otherToken } = await signInWithPassword(otherCredentials.email, otherCredentials.password);
+  const endpoint = `${FUNCTIONS_EMULATOR_URL}/saveSemesterGrades`;
+  assertLocalUrl(endpoint);
+  async function save(data, token) {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ data }),
+    });
+    return response.json();
+  }
+  const subjects = Array.from({ length: 12 }, (_, i) => ({
+    id: `materia${i + 1}`, nome: "Cálculo", ac1: 0, ac2: 8, af: 7, ag: 9, as: null,
+  }));
+  const payload = { semesterId: semester.id, requestId: "00000000-0000-4000-8000-000000000001", revision: 0, subjects };
+  expect((await save(payload)).error.status).toBe("UNAUTHENTICATED");
+  expect((await save(payload, otherToken)).error.status).toBe("NOT_FOUND");
+  for (const invalid of [
+    { ...payload, uid: owner.uid },
+    { ...payload, subjects: [...subjects, { ...subjects[0], id: "materia13" }] },
+    { ...payload, subjects: [subjects[0], subjects[0]] },
+    { ...payload, subjects: [{ ...subjects[0], nome: "x".repeat(51) }] },
+    { ...payload, subjects: [{ ...subjects[0], media: 10 }] },
+    { ...payload, subjects: [{ ...subjects[0], ac1: 11 }] },
+    { ...payload, subjects: [{ ...subjects[0], af: "7" }] },
+  ]) expect((await save(invalid, ownerToken)).error.status).toBe("INVALID_ARGUMENT");
+  const competing = { ...payload, requestId: "00000000-0000-4000-8000-000000000002" };
+  const results = await Promise.all([save(payload, ownerToken), save(competing, ownerToken)]);
+  const winner = results.findIndex(result => result.result);
+  expect(winner).toBeGreaterThanOrEqual(0);
+  expect(results[1 - winner].error.status).toBe("FAILED_PRECONDITION");
+  expect(results[winner].result).toMatchObject({ revision: 1, changed: true, average: { completo: true } });
+  expect((await save(winner === 0 ? payload : competing, ownerToken)).result).toEqual(results[winner].result);
+  expect((await save({ ...payload, revision: 1 }, ownerToken)).result).toMatchObject({ revision: 1, changed: false });
+  expect((await semester.collection("materias").get()).size).toBe(12);
+  const path = `${FIRESTORE_EMULATOR_URL}/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+  for (const document of [
+    semester.path,
+    `${semester.path}/materias/materia1`,
+    `usuarios/${owner.uid}/medias/${semester.id}`,
+  ]) {
+    const response = await fetch(`${path}/${document}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: { gradesRevision: { integerValue: "999" } } }),
+    });
+    expect(response.status).toBe(403);
+  }
+});
+
+test("preserva matérias legadas excedentes até o usuário reduzir a quantidade", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("grades-legacy-over-limit");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  const semester = db.collection("usuarios").doc(user.uid).collection("semestres").doc("semestre-unico");
+  const subjects = semester.collection("materias");
+  const batch = db.batch();
+  for (let index = 1; index <= 13; index++) {
+    batch.set(subjects.doc(`legado${index}`), { nome: `Matéria ${index}`, ac1: 0 });
+  }
+  await batch.commit();
+  await loginWithLegacySemester(page, credentials);
+  await expect(page.locator(".materia")).toHaveCount(13);
+  await clickAndAcceptAlert(page, "#salvarNotasBtn",
+    "Este semestre tem mais de 12 matérias. Reduza a quantidade antes de salvar.");
+  expect((await subjects.get()).size).toBe(13);
+  await page.locator("#removerMateriaBtn").click();
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  expect((await subjects.get()).size).toBe(12);
+  expect((await subjects.doc("legado1").get()).data().ac1).toBe(0);
+  expect((await subjects.doc("legado13").get()).exists).toBe(false);
+});
+
+test("recupera cadastro parcial sem substituir perfil e recria o privado no login", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("retomar-cadastro");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  const privateProfile = db.collection("usuarios_priv").doc(user.uid);
+  await poll(async () => (await privateProfile.get()).exists);
+  await profile.set({ nome: "Nome preservado", mediaMinima: 7, legacy: true });
+  await privateProfile.delete();
+  await page.goto("/login.html");
+  await page.locator("#email").fill(credentials.email);
+  await page.locator("#password").fill(credentials.password);
+  await page.locator("#loginBtn").click();
+  await expect(page).toHaveURL(/cadastro\.html\?completar=1/);
+  await expect(page.locator("#nome")).toHaveValue("Nome preservado");
+  await expect(page.locator("#email")).toBeHidden();
+  await page.locator("#sobrenome").fill("Novo");
+  await page.locator("#nascimento").fill("2000-01-01");
+  await page.locator("#area").selectOption("engenharias");
+  await page.locator("#curso").selectOption("eng_computacao");
+  await page.locator("#registerBtn").click();
+  await expect(page).toHaveURL(/index\.html$/);
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(/^\d{4}\/[12]$/);
+  expect((await profile.get()).data()).toMatchObject({ nome: "Nome preservado", sobrenome: "Novo", mediaMinima: 7, legacy: true });
+  expect((await privateProfile.get()).data().email).toBe(credentials.email);
+});
+
+test("Rules rejeitam perfil inválido e preservam campos legados intocados", async ({ cleanupUids }) => {
+  const credentials = uniqueCredentials("perfil-regras");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  await profile.update({ legacy: "preservar" });
+  const { idToken } = await signInWithPassword(credentials.email, credentials.password);
+  const root = `${FIRESTORE_EMULATOR_URL}/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
+  const patch = (path, field, value) => fetch(`${root}/${path}?updateMask.fieldPaths=${field}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ fields: { [field]: value } }),
+  });
+  expect((await patch(profile.path, "nome", { stringValue: "Atualizado" })).status).toBe(200);
+  for (const [field, value] of [
+    ["legacy", { stringValue: "indevido" }],
+    ["novo", { booleanValue: true }],
+    ["semesterCreationRevision", { integerValue: "999" }],
+    ["mediaMinima", { doubleValue: 2 }],
+    ["nome", { stringValue: "x".repeat(81) }],
+  ]) expect((await patch(profile.path, field, value)).status).toBe(403);
+  expect((await patch("usuarios/outra-conta", "nome", { stringValue: "Negado" })).status).toBe(403);
+  expect((await profile.get()).data().legacy).toBe("preservar");
+});
+
+test("retoma exclusão com gravações bloqueadas e preserva outra conta", async ({ cleanupUids }) => {
+  const credentials = uniqueCredentials("delecao-retomada");
+  const user = await createUser(credentials);
+  const other = await createUser(uniqueCredentials("delecao-isolada"));
+  cleanupUids.push(user.uid, other.uid);
+  const publicRef = db.collection("usuarios").doc(user.uid);
+  await publicRef.collection("semestres").doc("local").set({ nome: "2000/1" });
+  const state = db.collection("accountDeletions").doc(user.uid);
+  await state.set({ owner: null, until: 0, cleared: false, removeAuth: true });
+  const { idToken } = await signInWithPassword(credentials.email, credentials.password);
+  const headers = { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" };
+  const call = (name, data) => fetch(`${FUNCTIONS_EMULATOR_URL}/${name}`, {
+    method: "POST", headers, body: JSON.stringify({ data }),
+  });
+  for (const [name, data] of [
+    ["createSemester", { initialize: true }],
+    ["syncEmail", {}],
+    ["saveSemesterGrades", { semesterId: "local", revision: 0, requestId: "00000000-0000-4000-8000-000000000010", subjects: [] }],
+  ]) {
+    expect((await (await call(name, data)).json()).error.status).toBe("PERMISSION_DENIED");
+  }
+  const url = `${FUNCTIONS_EMULATOR_URL}/deleteAccount`;
+  expect((await fetch(url, { method: "POST" })).status).toBe(401);
+  expect((await fetch(url, { method: "GET", headers })).status).toBe(405);
+  expect((await fetch(url, { method: "POST", headers, body: JSON.stringify({ uid: other.uid }) })).status).toBe(400);
+  await new Promise(resolve => setTimeout(resolve, 1100));
+  await auth.revokeRefreshTokens(user.uid);
+  expect((await fetch(url, { method: "POST", headers })).status).toBe(401);
+  const recentSession = await signInWithPassword(credentials.email, credentials.password);
+  headers.Authorization = `Bearer ${recentSession.idToken}`;
+  expect((await fetch(url, { method: "POST", headers })).status).toBe(200);
+  expect((await fetch(url, { method: "POST", headers })).status).toBe(401);
+  expect((await publicRef.get()).exists).toBe(false);
+  expect((await publicRef.collection("semestres").get()).size).toBe(0);
+  expect((await db.collection("usuarios").doc(other.uid).get()).exists).toBe(true);
+  await poll(async () => !(await state.get()).exists);
+});
+
+test("exclui pela tela com reautenticação mesmo sem semestres", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("excluir-perfil");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await page.goto("/login.html");
+  await page.locator("#email").fill(credentials.email);
+  await page.locator("#password").fill(credentials.password);
+  await page.locator("#loginBtn").click();
+  await expect(page).toHaveURL(/index\.html$/);
+  await page.goto("/usuario.html");
+  await expect(page.locator("#nomeUsuario")).toHaveValue("Usuário");
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  for (const snapshot of (await semesters.get()).docs) await db.recursiveDelete(snapshot.ref);
+  await clickAndAcceptAlert(page, "#excluirContaBtn", "Excluir sua conta e todos os seus dados acadêmicos? Essa ação é permanente.");
+  await page.locator("#senhaAtual").fill(credentials.password);
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page).toHaveURL(/login\.html$/);
+  await expect(auth.getUser(user.uid)).rejects.toMatchObject({ code: "auth/user-not-found" });
+});
+
+test("sincroniza e-mail canônico sem regravar e reconcilia exclusão administrativa do Auth", async ({ cleanupUids }) => {
+  const credentials = uniqueCredentials("sync-canonico");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const privateRef = db.collection("usuarios_priv").doc(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  await poll(async () => (await privateRef.get()).data()?.email === credentials.email);
+  const session = await signInWithPassword(credentials.email, credentials.password);
+  await auth.updateUser(user.uid, { email: "novo-" + credentials.email });
+  const sync = data => fetch(`${FUNCTIONS_EMULATOR_URL}/syncEmail`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${session.idToken}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ data }),
+  }).then(response => response.json());
+  expect((await sync({ uid: "outra-conta" })).error.status).toBe("INVALID_ARGUMENT");
+  expect((await sync({ email: credentials.email })).error.status).toBe("INVALID_ARGUMENT");
+  expect((await sync({})).result.changed).toBe(true);
+  const before = (await privateRef.get()).updateTime;
+  expect((await sync({})).result.changed).toBe(false);
+  expect((await privateRef.get()).updateTime.isEqual(before)).toBe(true);
+  await profile.collection("semestres").doc("administrativo").collection("materias").doc("orfao").set({ nome: "Teste" });
+  await auth.deleteUser(user.uid);
+  await poll(async () => {
+    const [profileDoc, privateDoc, subject, state] = await Promise.all([
+      profile.get(), privateRef.get(),
+      profile.collection("semestres").doc("administrativo").collection("materias").doc("orfao").get(),
+      db.collection("accountDeletions").doc(user.uid).get(),
+    ]);
+    return !profileDoc.exists && !privateDoc.exists && !subject.exists && !state.exists;
+  });
+});
+
+test("duas recuperações simultâneas criam um único perfil para a conta Auth", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("auth-sem-perfil");
+  const user = await auth.createUser(credentials);
+  cleanupUids.push(user.uid);
+  await page.goto("/login.html");
+  await page.locator("#email").fill(credentials.email);
+  await page.locator("#password").fill(credentials.password);
+  await page.locator("#loginBtn").click();
+  await expect(page).toHaveURL(/cadastro\.html\?completar=1/);
+  const changes = await page.evaluate(async () => {
+    const { auth } = await import("/firebase/auth.js");
+    const { completeProfile } = await import("/js/accountProfile.js");
+    const values = { nome: "Sintético", sobrenome: "Perfil", nascimento: "2000-01-01", curso: "eng_computacao" };
+    return Promise.all([completeProfile(auth.currentUser, values), completeProfile(auth.currentUser, values)]);
+  });
+  expect(changes.filter(Boolean)).toHaveLength(1);
+  await page.goto("/index.html");
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(/^\d{4}\/[12]$/);
+  const profile = db.collection("usuarios").doc(user.uid);
+  expect((await profile.get()).data()).toMatchObject({ nome: "Sintético", mediaMinima: "5" });
+  expect((await profile.collection("semestres").get()).size).toBe(1);
 });

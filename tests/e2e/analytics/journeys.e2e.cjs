@@ -86,7 +86,7 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   // Faults are injected at the SDK boundary; real UI and error handlers run.
   await a.fault("createUserWithEmailAndPassword", "auth/email-already-in-use");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "account_creation" });
-  await a.fault("setDoc", "permission-denied");
+  await a.fault("runTransaction", "permission-denied");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "profile_creation" });
   // Account exists after the injected profile failure. Remove only this synthetic account.
   const incomplete = await auth.getUserByEmail(a.credentials.email);
@@ -96,25 +96,32 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
     const { signOut } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js");
     await signOut(auth);
   });
+  await a.goto("/cadastro.html");
+  await registration(page, a);
   await registerSuccessfully(page, a);
   const user = await auth.getUserByEmail(a.credentials.email);
   console.log("Jornada 1: salvamento concorrente e persistência");
   const semesterId = await firstSemesterId(page);
   await fillGrades(page);
-  // Two tabs of the same person both observe the collection empty before either writes.
+  await a.wait("calculator_start", 2);
+  // Both tabs load revision zero. Only the first confirmed save emits success.
   const peer = await context.newPage();
-  peer.on("dialog", dialog => dialog.accept());
+  peer.on("dialog", dialog => dialog.dismiss());
   await peer.goto("/index.html");
   await expect(peer.locator("#logoutBtn")).toBeVisible();
   await expect(peer.locator("#salvarNotasBtn")).toBeEnabled();
   await fillGrades(peer);
-  await page.evaluate(() => { window.__saveBarrier = true; });
-  await peer.evaluate(() => { window.__saveBarrier = true; });
+  await a.wait("calculator_start", 3);
+  const peerDraft = "Rascunho da outra aba";
+  await peer.locator('[name="materia1_nome"]').fill(peerDraft);
   const beforeConcurrent = a.count("save_grades");
-  await Promise.all([page.locator("#salvarNotasBtn").click(), peer.locator("#salvarNotasBtn").click()]);
-  await a.wait("save_grades", beforeConcurrent + 2);
+  await save(page, a, "first_save");
+  const conflict = peer.waitForEvent("dialog");
+  await peer.locator("#salvarNotasBtn").click();
+  expect((await conflict).message()).toContain("atualizado em outra sessão");
+  await expect(peer.locator('[name="materia1_nome"]')).toHaveValue(peerDraft);
+  expect(a.count("save_grades")).toBe(beforeConcurrent + 1);
   expect(a.events.filter(e => e.en === "save_grades" && e["ep.save_type"] === "first_save")).toHaveLength(1);
-  expect(a.events.filter(e => e.en === "save_grades" && e["ep.save_type"] === "update_existing")).toHaveLength(1);
   await peer.close();
   await page.locator("#adicionarMateriaBtn").click();
   await fillGrades(page, 2);
@@ -142,6 +149,7 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   const minimumChanges = a.count("minimum_grade_preference_changed");
   await a.one("update_profile", () => page.locator('#userForm button[type="submit"]').click());
   expect(a.count("minimum_grade_preference_changed")).toBe(minimumChanges);
+  await page.locator("#mediaMinima").fill("8");
   for (const [code, type, event] of [["permission-denied", null, "firestore_permission_denied"], ["unavailable", null, "network_failure"], [null, "TypeError", "javascript_action_failure"]]) {
     await a.fault("setDoc", code, type);
     await a.one(event, () => page.locator('#userForm button[type="submit"]').click(), { operation: "update_profile" });
@@ -151,10 +159,17 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click(), { minimum_mode: "custom" });
   await a.fault("getDoc", "unavailable");
   await a.one("af_config_load_failure", () => page.locator("#calcularAFBtn").click());
-  await a.fault("getDocsFromServer", "permission-denied");
-  await a.one("firestore_permission_denied", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester" });
-  await a.fault("getDocsFromServer", "deadline-exceeded");
-  await a.one("network_failure", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester", failure_type: "timeout" });
+  for (const [status, event, params] of [
+    ["PERMISSION_DENIED", "firestore_permission_denied", {}],
+    ["DEADLINE_EXCEEDED", "network_failure", { failure_type: "timeout" }],
+  ]) {
+    await page.route("**/saveSemesterGrades", route => route.fulfill({
+      status: status === "PERMISSION_DENIED" ? 403 : 504,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { error: { status, message: "Falha simulada" } },
+    }), { times: 1 });
+    await a.one(event, () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester", ...params });
+  }
   await a.fault("getDocsFromServer", "permission-denied");
   await a.one("firestore_permission_denied", () =>
     page.locator("#semestreSelect").dispatchEvent("change"), { operation: "load_semester" });

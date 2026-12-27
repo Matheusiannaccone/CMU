@@ -1,6 +1,8 @@
 // js/usuario.js
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
+import { app, emulatorHost, isLocalhost } from "../firebase/app.js";
+import { completionPage, syncEmail } from "./accountProfile.js";
 import {
   updateEmail,
   updatePassword,
@@ -33,6 +35,8 @@ const cancelarReauthBtn = document.getElementById("cancelarReauthBtn");
 let acaoSeguranca = null;
 let modalOpener = null;
 let savedMinimum = null;
+let savedProfile = {};
+let profileUser = null;
 let profileSaving = false;
 
 const CURSOS = {
@@ -92,7 +96,18 @@ async function carregarDadosUsuario(user) {
   const userRef = doc(db, "usuarios", user.uid);
   const userSnap = await getDoc(userRef);
 
-  if (!userSnap.exists()) return;
+  if (auth.currentUser !== user) return;
+  if (!userSnap.exists()) {
+    try {
+      await syncEmail({});
+      if (auth.currentUser === user) location.replace(completionPage);
+    } catch (error) {
+      mostrarStatusPerfil(error.code === "functions/permission-denied"
+        ? "A exclusão está pendente. Use Excluir conta para continuar."
+        : "O perfil está indisponível. Tente novamente mais tarde.", true);
+    }
+    return;
+  }
 
   const data = userSnap.data();
 
@@ -104,9 +119,12 @@ async function carregarDadosUsuario(user) {
     : "Curso não definido";
   mediaMinima.value = data.mediaMinima ?? "5";
   savedMinimum = Number(data.mediaMinima ?? 5);
+  savedProfile = { nome: data.nome, sobrenome: data.sobrenome, mediaMinima: savedMinimum };
+  profileUser = user;
 }
 
 auth.onAuthStateChanged(async (user) => {
+  profileUser = null;
   if (!user) {
     if (pendingLogout) await pendingLogout;
     window.location.href = "login.html";
@@ -120,7 +138,7 @@ userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
 
   const user = auth.currentUser;
-  if (!user || profileSaving) return;
+  if (!user || user !== profileUser || profileSaving) return;
   void trackEvent("profile_update_attempt");
 
   if (!nomeUsuario.value.trim() || !sobrenomeUsuario.value.trim() || !cursoUsuario.value.trim()) {
@@ -136,7 +154,7 @@ userForm.addEventListener("submit", async (event) => {
   }
 
   const novaMediaMinima = parseFloat(mediaMinima.value);
-  if (novaMediaMinima < 4.76 || novaMediaMinima > 10) {
+  if (!Number.isFinite(novaMediaMinima) || novaMediaMinima < 4.76 || novaMediaMinima > 10) {
     mostrarStatusPerfil("A média mínima deve estar entre 4.76 e 10", true);
     mediaMinima.focus();
     return;
@@ -151,7 +169,9 @@ userForm.addEventListener("submit", async (event) => {
       mediaMinima: Number(novaMediaMinima.toFixed(2))
     };
 
-    await setDoc(userRef, payload, { merge: true });
+    const changes = Object.fromEntries(Object.entries(payload).filter(([key, value]) => savedProfile[key] !== value));
+    if (Object.keys(changes).length) await setDoc(userRef, changes, { merge: true });
+    savedProfile = payload;
     usuarioNomeInfo.textContent = payload.nome;
     void trackEvent("update_profile");
     if (Number.isFinite(savedMinimum) && savedMinimum !== payload.mediaMinima) {
@@ -176,16 +196,25 @@ alterarSenhaBtn?.addEventListener("click", () => {
   abrirModalSeguranca("senha");
 });
 
+document.getElementById("excluirContaBtn").addEventListener("click", () => {
+  if (confirm("Excluir sua conta e todos os seus dados acadêmicos? Essa ação é permanente.")) {
+    abrirModalSeguranca("excluir");
+  }
+});
+
 cancelarReauthBtn?.addEventListener("click", fecharModalSeguranca);
 
 confirmarReauthBtn?.addEventListener("click", async () => {
+  if (confirmarReauthBtn.disabled) return;
   const senha = senhaAtualInput.value;
+  const action = acaoSeguranca;
 
   if (!senha) {
     alert("Por favor, insira sua senha atual.");
     return;
   }
 
+  confirmarReauthBtn.disabled = true;
   try {
     const user = auth.currentUser;
 
@@ -196,27 +225,25 @@ confirmarReauthBtn?.addEventListener("click", async () => {
     }
 
     await reautenticarUsuario(senha);
+    if (auth.currentUser !== user || acaoSeguranca !== action) return;
 
-    if (acaoSeguranca === "email") {
+    if (action === "email") {
       const novoEmail = prompt("Digite seu novo email:");
       if (!novoEmail) {
         fecharModalSeguranca();
         return;
       }
 
-      await updateEmail(user, novoEmail);
-
-      const [{ functions }, { httpsCallable }] = await Promise.all([
-        import("../firebase/functions.js"),
-        import("https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js")
-      ]);
-      const syncEmail = httpsCallable(functions, "syncEmail");
-      await syncEmail({ email: novoEmail });
-
-      alert("Email atualizado com sucesso!");
+      if (novoEmail.trim() !== user.email) await updateEmail(user, novoEmail.trim());
+      try {
+        await syncEmail({});
+        alert("Email atualizado com sucesso!");
+      } catch {
+        alert("O e-mail de acesso foi atualizado. A sincronização será tentada novamente no próximo login.");
+      }
     }
 
-    if (acaoSeguranca === "senha") {
+    if (action === "senha") {
       const novaSenha = prompt("Digite sua nova senha:");
       if (!novaSenha) {
         fecharModalSeguranca();
@@ -232,6 +259,26 @@ confirmarReauthBtn?.addEventListener("click", async () => {
       alert("Senha atualizada com sucesso!");
     }
 
+    if (action === "excluir") {
+      const { projectId } = app.options;
+      const base = isLocalhost
+        ? `http://${emulatorHost}:5001/${projectId}/southamerica-east1`
+        : `https://southamerica-east1-${projectId}.cloudfunctions.net`;
+      const token = await user.getIdToken(true);
+      const response = await fetch(`${base}/deleteAccount`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        alert(response.status === 409
+          ? "A exclusão está em andamento. Tente novamente em instantes."
+          : "Não foi possível concluir a exclusão. Entre novamente ou tente mais tarde.");
+        return;
+      }
+      if (auth.currentUser === user) await auth.signOut();
+      return;
+    }
+
     fecharModalSeguranca();
   } catch (err) {
     console.error(err);
@@ -245,7 +292,9 @@ confirmarReauthBtn?.addEventListener("click", async () => {
     } else if (err.code === "auth/email-already-in-use") {
       alert("Este email já está em uso");
     } else {
-      alert(`${err.code || ""} ${err.message || err}`);
+      alert("Não foi possível concluir a operação. Tente novamente.");
     }
+  } finally {
+    confirmarReauthBtn.disabled = false;
   }
 });

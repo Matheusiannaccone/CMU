@@ -1,201 +1,135 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
-const { semesterCompletion } = require("../../public/js/academicSummary.js");
+const { calculateSemesterAverage, saveSemesterGrades } = require("../../functions/semesterGrades");
 
-const source = fs.readFileSync(
-  path.join(__dirname, "../../public/firestore/salvarNotas.js"),
-  "utf8"
-).replace(/^import[\s\S]*?;\r?\n/gm, "")
-  .replace("export function getStaleMateriaIds", "function getStaleMateriaIds");
+const subject = { nome: "Cálculo", ac1: 0, ac2: 8, af: 7, ag: 9, as: null };
 
-const semesterPath = "usuarios/fixture/semestres/semestre-unico/materias";
-const averagePath = "usuarios/fixture/medias/semestre-unico";
-const subjectPath = id => `${semesterPath}/${id}`;
-
-function createStore({ concurrent = false } = {}) {
-  const documents = new Map();
-  const versions = new Map();
-  let initialReads = 0;
-  let retries = 0;
-  let failNextTransaction = false;
-  let releaseReads;
-  const simultaneousReads = new Promise(resolve => { releaseReads = resolve; });
-
-  function commit(writes) {
-    for (const [ref, data] of writes) {
-      if (data === undefined) documents.delete(ref.path);
-      else documents.set(ref.path, data);
-      versions.set(ref.path, (versions.get(ref.path) ?? 0) + 1);
-    }
-  }
-
+function request(revision, subjects, id = revision + 1) {
   return {
-    documents,
-    get retries() { return retries; },
-    get initialReads() { return initialReads; },
-    rejectNextTransaction() { failNextTransaction = true; },
-    async getDocsFromServer(ref) {
-      const docs = [...documents.keys()].filter(key => key.startsWith(ref.path + "/"))
-        .map(key => ({ id: key.split("/").at(-1), ref: { path: key } }));
-      return { empty: docs.length === 0, docs };
+    auth: { uid: "owner" },
+    data: {
+      semesterId: "semestre-unico", revision, subjects,
+      requestId: `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
     },
-    async runTransaction(_db, callback) {
-      for (;;) {
-        const reads = [];
-        const writes = [];
-        const result = await callback({
-          async get(ref) {
-            const exists = documents.has(ref.path);
-            reads.push([ref.path, versions.get(ref.path)]);
-            if (concurrent && !exists && initialReads < 2) {
-              if (++initialReads === 2) releaseReads();
-              await simultaneousReads;
-            }
-            return { exists: () => exists };
-          },
-          set(ref, data) { writes.push([ref, data]); },
-          delete(ref) { writes.push([ref]); }
-        });
-        if (reads.some(([key, version]) => versions.get(key) !== version)) {
-          retries++;
-          continue;
-        }
-        if (failNextTransaction) {
-          failNextTransaction = false;
-          throw new Error("transaction rejected");
-        }
-        commit(writes);
-        return result;
-      }
-    },
-    writeBatch() {
+  };
+}
+
+function fixture() {
+  const semesterPath = "usuarios/owner/semestres/semestre-unico";
+  let docs = new Map([[semesterPath, { nome: "Semestre atual" }]]);
+  const counts = [];
+  function ref(path) {
+    return {
+      path, doc: id => ref(`${path}/${id}`), collection: id => ref(`${path}/${id}`),
+      limit: count => ({ path, count }),
+    };
+  }
+  function snapshot(path) {
+    return { exists: docs.has(path), id: path.split("/").at(-1), ref: ref(path), data: () => docs.get(path) };
+  }
+  let fail = false;
+  const db = {
+    collection: ref,
+    async runTransaction(callback) {
       const writes = [];
-      return {
-        set(ref, data) { writes.push([ref, data]); },
-        delete(ref) { writes.push([ref]); },
-        async commit() { commit(writes); }
-      };
-    }
+      let reads = 0;
+      const result = await callback({
+        async get(target) {
+          assert.equal(writes.length, 0);
+          if (!target.count) {
+            reads++;
+            return snapshot(target.path);
+          }
+          const found = [...docs.keys()].filter(path => path.startsWith(target.path + "/"))
+            .slice(0, target.count).map(snapshot);
+          reads += Math.max(1, found.length);
+          return { docs: found, size: found.length, empty: !found.length };
+        },
+        set(target, data) { writes.push([target.path, data]); },
+        update(target, data) { writes.push([target.path, data]); },
+        delete(target) { writes.push([target.path, null]); },
+      });
+      if (fail) throw new Error("commit rejected");
+      const next = new Map(docs);
+      for (const [path, data] of writes) {
+        if (data) next.set(path, { ...next.get(path), ...data });
+        else next.delete(path);
+      }
+      docs = next;
+      counts.push([reads, writes.filter(([, value]) => value).length, writes.filter(([, value]) => !value).length]);
+      return result;
+    },
   };
+  return { save: value => saveSemesterGrades(db, value), counts, fail: value => { fail = value; } };
 }
 
-function createClient(store, names, average = "-") {
-  const events = [];
-  const notifications = [];
-  const button = { disabled: false, addEventListener() {} };
-  const elements = {
-    salvarNotasBtn: button,
-    materiasContainer: {
-      querySelectorAll: () => names.map(subject => typeof subject === "string"
-        ? { nome: subject, dataset: {}, ac1: 8 }
-        : subject)
-    },
-    mediaGeral: { textContent: average }
-  };
-
-  const context = {
-    auth: { currentUser: { uid: "fixture" } },
-    db: {},
-    document: {
-      getElementById: id => elements[id],
-      dispatchEvent: event => notifications.push(event.detail),
-    },
-    CustomEvent: class {
-      constructor(_name, { detail }) { this.detail = detail; }
-    },
-    collection: (_, ...segments) => ({ path: segments.join("/") }),
-    doc: (parent, ...segments) => ({
-      path: [parent.path, ...segments].filter(Boolean).join("/"),
-      id: segments.at(-1)
-    }),
-    getDocsFromServer: store.getDocsFromServer,
-    runTransaction: store.runTransaction,
-    writeBatch: store.writeBatch,
-    setSemesterSaving: value => { button.disabled = value; },
-    getSemesterIdForSave: () => "semestre-unico",
-    performance: { now: () => 0 },
-    operationDuration: () => 100,
-    trackOperationFailure() {},
-    validateMateriaElement: data => data,
-    semesterCompletion,
-    MateriaValidationError: class extends Error {},
-    trackEvent: (name, params) => events.push([name, params?.save_type]),
-    alert() {},
-    console: { error() {} }
-  };
-  vm.runInNewContext(source + "\nglobalThis.save = salvarNotas;", context);
-  return { save: context.save, notifications, types: () => events.filter(([name]) => name === "save_grades")
-    .map(([, type]) => type) };
-}
-
-test("two clients observing an empty semester emit only one first_save and clean up after retry", { timeout: 3000 }, async () => {
-  const store = createStore({ concurrent: true });
-  const first = createClient(store, ["A1", "A2", "A3"], "7.00");
-  const second = createClient(store, ["B1"], "8.00");
-
-  await Promise.all([first.save(), second.save()]);
-
-  assert.equal(store.initialReads, 2, "both transactions observed an absent materia1");
-  assert.equal(store.retries, 1, "one optimistic transaction had to retry");
-  assert.deepEqual(first.types(), ["first_save"]);
-  assert.deepEqual(second.types(), ["update_existing"]);
-  assert.deepEqual([...store.documents.keys()].sort(), [averagePath, subjectPath("materia1")].sort());
-  assert.equal(store.documents.get(subjectPath("materia1")).nome, "B1");
-  assert.equal(store.documents.get(averagePath).mediaGeral, 8);
+test("salvamento diferencial guarda zero, exclui média obsoleta e ignora repetições", async () => {
+  const { save, counts } = fixture();
+  const subjects = Array.from({ length: 12 }, (_, i) => ({ id: `materia${i + 1}`, ...subject }));
+  const first = await save(request(0, subjects));
+  assert.equal(first.saveType, "first_save");
+  assert.equal(first.average.completo, true);
+  assert.deepEqual(await save(request(0, subjects)), first);
+  assert.equal((await save(request(1, subjects))).changed, false);
+  const edited = [{ ...subjects[0], ac1: 2 }, ...subjects.slice(1)];
+  await save(request(1, edited));
+  await save(request(2, edited.slice(0, -1)));
+  const cleared = await save(request(3, edited.slice(0, -1).map(row => ({
+    ...row, ac1: null, ac2: null, af: null, ag: null,
+  }))));
+  assert.equal(cleared.average, null);
+  assert.deepEqual(counts, [[4, 14, 0], [15, 0, 0], [15, 0, 0], [15, 3, 0], [15, 1, 1], [14, 12, 1]]);
 });
 
-test("editing a loaded legacy subject preserves its document ID", async () => {
-  const store = createStore();
-  store.documents.set(subjectPath("legacy"), { nome: "Antiga" });
-  const client = createClient(store, [{ nome: "Atual", dataset: { materiaId: "legacy" } }]);
-
-  await client.save();
-
-  assert.deepEqual(client.types(), ["update_existing"]);
-  assert.deepEqual([...store.documents.keys()], [subjectPath("legacy")]);
-  assert.equal(store.documents.get(subjectPath("legacy")).nome, "Atual");
+test("conflito e falha de commit preservam o estado anterior", async () => {
+  const { save, fail } = fixture();
+  const original = request(0, [{ id: "id-legado", ...subject }]);
+  fail(true);
+  await assert.rejects(save(original), /commit rejected/);
+  fail(false);
+  assert.equal((await save(original)).revision, 1);
+  await assert.rejects(save(request(0, [], 9)), { code: "failed-precondition" });
+  await assert.rejects(save(request(0, [], 1)), { code: "failed-precondition" });
+  assert.equal((await save(request(1, original.data.subjects))).changed, false);
 });
 
-test("a rejected first transaction emits no success and leaves the next client eligible", async () => {
-  const store = createStore();
-  const rejected = createClient(store, ["Rejeitada"], "6.50");
-  const next = createClient(store, ["Gravada"], "7.30");
-  store.rejectNextTransaction();
-
-  await rejected.save();
-  assert.deepEqual(rejected.types(), []);
-  assert.equal(rejected.notifications.length, 0);
-  assert.equal(store.documents.size, 0);
-
-  await next.save();
-  assert.deepEqual(next.types(), ["first_save"]);
-  await next.save();
-  assert.deepEqual(next.types(), ["first_save", "update_existing"]);
+test("autenticação e validação do contrato ocorrem antes de consultar o Firestore", async () => {
+  const db = { collection() { assert.fail("O Firestore não deveria ser consultado."); } };
+  const row = { id: "materia1", ...subject };
+  const input = request(0, [row]);
+  await assert.rejects(saveSemesterGrades(db, { data: input.data }), { code: "unauthenticated" });
+  for (const data of [
+    { ...input.data, uid: "other" },
+    { ...input.data, semesterId: "semestre/outro" },
+    { ...input.data, revision: -1 },
+    { ...input.data, subjects: Array.from({ length: 13 }, (_, i) => ({ ...row, id: `materia${i + 1}` })) },
+    { ...input.data, subjects: [row, row] },
+    { ...input.data, subjects: [{ ...row, nome: "x".repeat(51) }] },
+    { ...input.data, subjects: [{ ...row, af: "7" }] },
+    { ...input.data, subjects: [{ ...row, ac1: 11 }] },
+    { ...input.data, subjects: [{ ...row, completo: true }] },
+  ]) await assert.rejects(saveSemesterGrades(db, { ...input, data }), { code: "invalid-argument" });
 });
 
-test("persists completion and zero, then removes a stale average after the last grade is cleared", async () => {
-  const store = createStore();
-  const subject = { nome: "Matéria", dataset: {}, ac1: 0, ac2: 0, af: 0, ag: 0 };
-  const complete = createClient(store, [subject], "0.00");
-  await complete.save();
-  assert.equal(store.documents.get(averagePath).mediaGeral, 0);
-  assert.equal(store.documents.get(averagePath).completo, true);
-  assert.equal(complete.notifications[0].average.completo, true);
-
-  const partial = createClient(store, [{ ...subject, ag: null }], "0.00");
-  await partial.save();
-  assert.equal(store.documents.get(averagePath).completo, false);
-
-  const noGrades = createClient(store, [{ nome: "Matéria", dataset: subject.dataset }], "-");
-  await noGrades.save();
-  assert.equal(store.documents.has(averagePath), false);
-  assert.equal(noGrades.notifications[0].average, null);
-  assert.equal(store.documents.get(subjectPath("materia1")).nome, "Matéria");
-
-  const noSubjects = createClient(store, []);
-  await noSubjects.save();
-  assert.equal(store.documents.size, 0);
+test("cálculo equivale ao frontend para parcial, zero, substitutiva e arredondamento", () => {
+  const source = fs.readFileSync(require.resolve("../../public/js/index.js"), "utf8");
+  const calculation = source.slice(source.indexOf("function calcularTudo("), source.indexOf("window.calcularTudo = calcularTudo"));
+  const sets = [
+    [subject], [{ ...subject, ac1: null, af: null, as: 10 }],
+    [{ ...subject, ac1: 0, ac2: null, af: null, ag: null }],
+    [{ ...subject, as: 10 }, { ...subject, ac1: 1.83, ag: 0.91, as: 7.15 }],
+    [{ ...subject, ac1: null, ac2: null, af: null, ag: null, as: 10 }],
+  ];
+  for (const subjects of sets) {
+    const mediaGeralEl = {};
+    const rows = subjects.map(data => ({ data, querySelector: () => ({}) }));
+    vm.runInNewContext(calculation + "\ncalcularTudo();", {
+      mediaGeralEl, document: { querySelectorAll: () => rows },
+      getNota: (row, name) => row.data[["ac1", "ac2", "af", "ag", "as"][Number(name.at(-1)) - 1]],
+    });
+    const average = calculateSemesterAverage("id", subjects);
+    assert.equal(average?.mediaGeral.toFixed(2) ?? "-", mediaGeralEl.textContent);
+  }
 });
