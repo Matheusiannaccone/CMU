@@ -822,7 +822,7 @@ test.describe("calculadora em celular", () => {
     const complete = menu.getByRole("menuitemradio", { name: "Apenas semestres completos" });
     const partial = menu.getByRole("menuitemradio", { name: "Incluir semestre atual incompleto" });
     const positions = () => page.evaluate(() => [
-      ...document.querySelectorAll(".media-box h2, #mediaGeral, #mediaGlobal, .calculator-guide"),
+      ...document.querySelectorAll(".media-box h2, #mediaGeral, #mediaGlobal, .calculator-help"),
     ].map(el => Math.round(el.getBoundingClientRect().top + scrollY)));
 
     await expect(menu).toBeHidden();

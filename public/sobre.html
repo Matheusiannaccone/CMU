@@ -58,16 +58,22 @@
     <h1>Sobre o CMU</h1>
   </header>
 
-  <section class="sobre-descricao">
+  <section class="sobre-descricao institutional-content">
     <p>
       O <strong>CMU — Calculadora de Médias Universitárias</strong> nasceu para tornar mais simples
       acompanhar as notas de cada matéria e entender o resultado do semestre em um só lugar.
-      Ele oferece uma calculadora que pode ser usada sem cadastro; com uma conta, também é
-      possível salvar, consultar e editar um semestre.
+      A calculadora pode ser usada sem cadastro. Com uma conta gratuita, é possível salvar,
+      consultar e editar até 20 semestres.
     </p>
 
     <h2>Por que o projeto existe</h2>
-    <p>Ao reunir matérias, notas e resultados na mesma interface, o CMU busca reduzir o trabalho de repetir contas e ajudar o estudante a perceber o que já sabe e o que ainda precisa acompanhar. A explicação dos cálculos está junto da calculadora, para que você possa comparar cada exemplo com seus próprios resultados.</p>
+    <p>O CMU reúne matérias, notas e resultados para reduzir o trabalho de repetir contas e ajudar o estudante a acompanhar o que ainda falta no semestre.</p>
+
+    <h2 id="como-calculamos">Como calculamos as médias</h2>
+    <p><strong>Média da matéria.</strong> AC1 vale 15%, AC2 vale 30%, AF vale 45% e AG vale 10%. Notas em branco não contribuem para a soma e seus pesos não são redistribuídos. A média aparece quando pelo menos uma dessas avaliações tem nota.</p>
+    <p><strong>AS.</strong> A calculadora testa a AS no lugar de uma nota preenchida por vez e usa a troca somente se ela melhorar o resultado. Por exemplo, AC1 = 8, AC2 = 7, AF = 6 e AG = 9 dão média 6,90. Com AS = 10, substituir a AF dá média 8,70.</p>
+    <p><strong>AF necessária.</strong> O cálculo usa a fórmula [meta − (AC1 × 0,15 + AC2 × 0,30 + AG × 0,10)] ÷ 0,45. AC1 e AC2 são obrigatórias e AG em branco vale zero. A meta vem do perfil ou é 5 para quem usa a calculadora sem conta. A AS fica fora dessa estimativa. Se a meta já foi atingida, o resultado é 0. Se a nota necessária passar de 10, o resultado é “Impossível”.</p>
+    <p><strong>Média Geral e Média Global.</strong> A Média Geral reúne as médias calculáveis das matérias do semestre exibido, antes do arredondamento individual. A Média Global usa as médias semestrais salvas e dá o mesmo peso a cada semestre incluído. Por padrão, considera apenas os completos. A outra modalidade inclui também a média parcial do período atual, quando disponível.</p>
 
     <h2>Projeto independente</h2>
     <p>O CMU é desenvolvido por Matheus Iannaccone de forma independente. Não é uma ferramenta oficial da Facens, não possui vínculo institucional com ela e não representa outras instituições de ensino. Para dúvidas sobre as regras da sua instituição, consulte os canais oficiais dela.</p>
