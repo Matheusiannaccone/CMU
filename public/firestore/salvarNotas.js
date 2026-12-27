@@ -14,6 +14,7 @@ import {
   MateriaValidationError,
   validateMateriaElement
 } from "../js/materiaForm.js";
+import { semesterCompletion } from "../js/academicSummary.js";
 
 // ---------------- ELEMENTOS ----------------
 const materiasContainer = document.getElementById("materiasContainer");
@@ -26,7 +27,7 @@ export function getStaleMateriaIds(existingIds, currentIds) {
   return existingIds.filter(id => !currentIdSet.has(id));
 }
 
-async function commitSemesterBatches(existingDocs, currentIds, firstBatch) {
+async function commitSemesterBatches(existingDocs, currentIds, firstBatch, averageWrite) {
   const staleIds = new Set(getStaleMateriaIds(
     existingDocs.map(docSnap => docSnap.id),
     currentIds
@@ -38,13 +39,14 @@ async function commitSemesterBatches(existingDocs, currentIds, firstBatch) {
     const chunk = staleDocs.slice(start, start + DELETE_BATCH_SIZE);
 
     chunk.forEach(docSnap => batch.delete(docSnap.ref));
+    if (start + chunk.length === staleDocs.length) writeAverage(batch, averageWrite);
     await batch.commit();
   }
 }
 
 async function saveSemester(materiasRef, subjectWrites, averageWrite) {
   let existing = await getDocsFromServer(materiasRef);
-  if (existing.empty) {
+  if (existing.empty && subjectWrites.length > 0) {
     const firstSave = await runTransaction(db, async transaction => {
       // Em um semestre novo, os clientes começam pelo mesmo ID: materia1.
       const firstSubject = await transaction.get(subjectWrites[0].ref);
@@ -62,8 +64,7 @@ async function saveSemester(materiasRef, subjectWrites, averageWrite) {
 
   const batch = writeBatch(db);
   for (const { ref, data } of subjectWrites) batch.set(ref, data);
-  writeAverage(batch, averageWrite);
-  await commitSemesterBatches(existing.docs, subjectWrites.map(({ ref }) => ref.id), batch);
+  await commitSemesterBatches(existing.docs, subjectWrites.map(({ ref }) => ref.id), batch, averageWrite);
   return "update_existing";
 }
 
@@ -95,7 +96,6 @@ async function salvarNotas() {
 
   try {
     const materias = materiasContainer.querySelectorAll(".materia");
-    if (materias.length === 0) return;
     const materiasValidadas = Array.from(materias, (materia, position) => ({
       element: materia,
       data: validateMateriaElement(materia, position + 1),
@@ -124,18 +124,24 @@ async function salvarNotas() {
     });
 
     // ---------- SALVAR MÉDIA GERAL ----------
+    const { complete, calculable } = semesterCompletion(materiasValidadas.map(({ data }) => data));
     const mediaGeral = mediaGeralEl.textContent;
     const averageWrite = {
       ref: doc(db, "usuarios", user.uid, "medias", semestreId),
-      data: mediaGeral && mediaGeral !== "-"
-        ? { semestre: semestreId, mediaGeral: Number(mediaGeral) }
+      data: calculable && mediaGeral && mediaGeral !== "-"
+        ? { semestre: semestreId, mediaGeral: Number(mediaGeral), completo: complete }
         : null
     };
 
     const saveType = await saveSemester(materiasRef, subjectWrites, averageWrite);
     for (const { element, id } of subjectWrites) element.dataset.materiaId = id;
     void trackEvent("save_grades", { save_type: saveType, duration_ms: operationDuration(startedAt) });
-    if (auth.currentUser === user) alert("Notas e média geral salvas com sucesso.");
+    if (auth.currentUser === user) {
+      document.dispatchEvent(new CustomEvent("recalcularMedias", {
+        detail: { user, id: semestreId, average: averageWrite.data }
+      }));
+      alert("Notas e média geral salvas com sucesso.");
+    }
   } catch (err) {
     console.error("Erro ao salvar notas:", err);
     if (auth.currentUser !== user) return;

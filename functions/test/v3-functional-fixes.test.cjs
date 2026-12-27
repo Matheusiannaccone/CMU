@@ -307,10 +307,14 @@ test("stale subject deletion is chunked and keeps current document ids", async (
     ["legacy"]
   );
 
-  await context.testApi.commitSemesterBatches(docs, ["materia1", "materia2"], context.writeBatch());
+  const averagePath = "medias/semestre";
+  await context.testApi.commitSemesterBatches(docs, ["materia1", "materia2"], context.writeBatch(), {
+    ref: { path: averagePath }, data: null,
+  });
 
   assert.equal(commits.length, 3);
-  assert.deepEqual(commits.map(chunk => chunk.length), [450, 450, 1]);
+  assert.deepEqual(commits.map(chunk => chunk.length), [450, 450, 2]);
+  assert.equal(commits.at(-1).at(-1), averagePath);
   assert.ok(commits.flat().every(pathname => ![
     "materias/materia1",
     "materias/materia2",

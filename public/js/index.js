@@ -14,6 +14,8 @@ import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
 import { trackEvent } from "../firebase/analytics.js";
 import { ANONYMOUS_SUBJECT_LIMIT, AUTHENTICATED_SUBJECT_LIMIT } from "./config.js";
+import { normalizeSemesterPeriod } from "./academicSummary.js";
+import { setGlobalSemesters, startGlobalAverage } from "../firestore/mediaGlobal.js";
 
 let msgTimeout = null;
 let activeMsgEl = null;
@@ -32,6 +34,7 @@ const calcularAFBtn = document.getElementById("calcularAFBtn");
 const msgEl = document.getElementById("msg");
 const semestreSelect = document.getElementById("semestreSelect");
 const semesterAccessMsg = document.getElementById("semesterAccessMsg");
+const globalAverageAccessMsg = document.getElementById("globalAverageAccessMsg");
 const retrySemestersBtn = document.getElementById("retrySemestersBtn");
 
 
@@ -73,6 +76,11 @@ let authReady = false;
 
 onAuthStateChanged(auth, async (user) => {
   authReady = true;
+  startGlobalAverage(user, () => mostrarMensagem(
+    "Entre ou crie uma conta gratuita para acompanhar sua média global ao longo da graduação.",
+    true,
+    globalAverageAccessMsg
+  ));
   const session = ++sessionVersion;
   selectionVersion++;
   semesters = [];
@@ -99,6 +107,7 @@ async function loadUserSemesters(session, uid) {
   } catch (error) {
     if (!isCurrentSession(session, uid)) return;
     console.error("Erro ao carregar semestres:", error);
+    setGlobalSemesters(uid, null);
     mostrarMensagem("Não foi possível consultar seus semestres. Tente novamente.", true);
     retrySemestersBtn.hidden = false;
     return;
@@ -110,14 +119,17 @@ async function loadUserSemesters(session, uid) {
     semesters = list;
     semestreSelect.disabled = false;
     await selectSemester(uid, existing.id, { preserveDraft: true });
+    if (isCurrentSession(session, uid)) setGlobalSemesters(uid, semesters);
     return;
   }
 
+  setGlobalSemesters(uid, []);
   try {
     const first = await initializeSemester();
     if (!isCurrentSession(session, uid)) return;
 
     semesters = [first];
+    setGlobalSemesters(uid, semesters);
     await selectSemester(uid, first.id, { preserveDraft: true, knownEmpty: first.created });
     if (isCurrentSession(session, uid)) semestreSelect.disabled = false;
   } catch (error) {
@@ -373,11 +385,6 @@ async function selectSemester(uid, id, loadOptions) {
   }
 }
 
-function normalizeSemesterPeriod(value) {
-  const parts = /^(\d{4})\s*[/-]\s*0?([12])$/.exec(value.trim());
-  return parts ? `${parts[1]}/${parts[2]}` : null;
-}
-
 semestreSelect.addEventListener("change", async () => {
   const user = auth.currentUser;
   if (!user) return;
@@ -409,6 +416,7 @@ semestreSelect.addEventListener("change", async () => {
     if (!isCurrentSession(session, user.uid)) return;
 
     semesters = [...semesters, created].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+    setGlobalSemesters(user.uid, semesters);
     await selectSemester(user.uid, created.id);
   } catch (error) {
     if (isCurrentSession(session, user.uid)) {

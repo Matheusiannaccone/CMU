@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { semesterCompletion } = require("../../public/js/academicSummary.js");
 
 const source = fs.readFileSync(
   path.join(__dirname, "../../public/firestore/salvarNotas.js"),
@@ -83,12 +84,13 @@ function createStore({ concurrent = false } = {}) {
 
 function createClient(store, names, average = "-") {
   const events = [];
+  const notifications = [];
   const button = { disabled: false, addEventListener() {} };
   const elements = {
     salvarNotasBtn: button,
     materiasContainer: {
       querySelectorAll: () => names.map(subject => typeof subject === "string"
-        ? { nome: subject, dataset: {} }
+        ? { nome: subject, dataset: {}, ac1: 8 }
         : subject)
     },
     mediaGeral: { textContent: average }
@@ -97,7 +99,13 @@ function createClient(store, names, average = "-") {
   const context = {
     auth: { currentUser: { uid: "fixture" } },
     db: {},
-    document: { getElementById: id => elements[id] },
+    document: {
+      getElementById: id => elements[id],
+      dispatchEvent: event => notifications.push(event.detail),
+    },
+    CustomEvent: class {
+      constructor(_name, { detail }) { this.detail = detail; }
+    },
     collection: (_, ...segments) => ({ path: segments.join("/") }),
     doc: (parent, ...segments) => ({
       path: [parent.path, ...segments].filter(Boolean).join("/"),
@@ -112,13 +120,14 @@ function createClient(store, names, average = "-") {
     operationDuration: () => 100,
     trackOperationFailure() {},
     validateMateriaElement: data => data,
+    semesterCompletion,
     MateriaValidationError: class extends Error {},
     trackEvent: (name, params) => events.push([name, params?.save_type]),
     alert() {},
     console: { error() {} }
   };
   vm.runInNewContext(source + "\nglobalThis.save = salvarNotas;", context);
-  return { save: context.save, types: () => events.filter(([name]) => name === "save_grades")
+  return { save: context.save, notifications, types: () => events.filter(([name]) => name === "save_grades")
     .map(([, type]) => type) };
 }
 
@@ -158,10 +167,35 @@ test("a rejected first transaction emits no success and leaves the next client e
 
   await rejected.save();
   assert.deepEqual(rejected.types(), []);
+  assert.equal(rejected.notifications.length, 0);
   assert.equal(store.documents.size, 0);
 
   await next.save();
   assert.deepEqual(next.types(), ["first_save"]);
   await next.save();
   assert.deepEqual(next.types(), ["first_save", "update_existing"]);
+});
+
+test("persists completion and zero, then removes a stale average after the last grade is cleared", async () => {
+  const store = createStore();
+  const subject = { nome: "Matéria", dataset: {}, ac1: 0, ac2: 0, af: 0, ag: 0 };
+  const complete = createClient(store, [subject], "0.00");
+  await complete.save();
+  assert.equal(store.documents.get(averagePath).mediaGeral, 0);
+  assert.equal(store.documents.get(averagePath).completo, true);
+  assert.equal(complete.notifications[0].average.completo, true);
+
+  const partial = createClient(store, [{ ...subject, ag: null }], "0.00");
+  await partial.save();
+  assert.equal(store.documents.get(averagePath).completo, false);
+
+  const noGrades = createClient(store, [{ nome: "Matéria", dataset: subject.dataset }], "-");
+  await noGrades.save();
+  assert.equal(store.documents.has(averagePath), false);
+  assert.equal(noGrades.notifications[0].average, null);
+  assert.equal(store.documents.get(subjectPath("materia1")).nome, "Matéria");
+
+  const noSubjects = createClient(store, []);
+  await noSubjects.save();
+  assert.equal(store.documents.size, 0);
 });

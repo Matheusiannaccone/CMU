@@ -6,6 +6,7 @@ import { collection, getDocsFromServer } from "https://www.gstatic.com/firebasej
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { createMateriaElement } from "../js/materiaForm.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
+import { rememberLoadedSubjects } from "./mediaGlobal.js";
 
 export const MAX_SEMESTERS = 20;
 
@@ -80,6 +81,7 @@ export async function carregarMaterias(uid, semestreId, { preserveDraft = false,
     const ref = collection(db, "usuarios", uid, "semestres", semestreId, "materias");
     const docs = knownEmpty ? [] : (await getDocsFromServer(ref)).docs;
     if (!isCurrent()) return false;
+    rememberLoadedSubjects(uid, semestreId, docs.map(doc => doc.data()));
 
     if (docs.length > 0) {
       const sorted = [...docs].sort((a, b) => a.id.localeCompare(b.id, "pt-BR", { numeric: true }));

@@ -36,6 +36,12 @@ async function addSemester(page, name) {
   return select.inputValue();
 }
 
+async function chooseGlobalMode(page, value) {
+  await page.locator("#globalAverageMenuButton").click();
+  await page.locator(`#globalAverageMenu [data-mode="${value}"]`).click();
+  await expect(page.locator("#globalAverageMenu")).toBeHidden();
+}
+
 async function seedLegacySemester(uid) {
   const userRef = db.collection("usuarios").doc(uid);
   await userRef.update({ semestreUnicoId: "semestre-unico" });
@@ -358,12 +364,173 @@ test("exclui a conta e os dados esperados pela Function", async ({ cleanupUids }
 
 test("calcula a AF necessária sem autenticação", async ({ page }) => {
   await page.goto("/index.html");
+  await expect(page.locator("#media-global")).toBeVisible();
+  await expect(page.locator("#mediaGlobal")).toHaveText("-");
   await page.locator('[name="materia1_nota1"]').fill("8");
   await page.locator('[name="materia1_nota2"]').fill("7");
   await page.locator('[name="materia1_nota4"]').fill("9");
   await page.locator("#calcularAFBtn").click();
 
   await expect(page.locator('[name="materia1_afNecessaria"]')).toHaveValue("1.78");
+});
+
+test("média global usa dados salvos, resolve legados e alterna modalidades sem novas consultas", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("global-legado");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  const semesters = profile.collection("semestres");
+  const averages = profile.collection("medias");
+  const grades = { nome: "Disciplina", ac1: 4, ac2: 4, af: 4, ag: 4 };
+  const batch = db.batch();
+  for (const [id, name, average] of [
+    ["zero", "2020/1", { mediaGeral: 0, completo: true }],
+    ["complete", "2020/2", { mediaGeral: 8, completo: true }],
+    ["old-partial", "2021/1", { mediaGeral: 10 }],
+    ["empty", "2021/2", { mediaGeral: 9 }],
+    ["invalid", "2022/1", { mediaGeral: "" }],
+    ["current", "2027 - 01", { mediaGeral: 2, completo: false }],
+  ]) {
+    batch.set(semesters.doc(id), { nome: name });
+    batch.set(averages.doc(id), average);
+  }
+  batch.set(averages.doc("semestre-unico"), { mediaGeral: 4 });
+  batch.set(averages.doc("orphan"), { mediaGeral: 10, completo: true });
+  batch.set(semesters.doc("semestre-unico").collection("materias").doc("materia1"), grades);
+  batch.set(semesters.doc("old-partial").collection("materias").doc("materia1"), { nome: "Parcial antigo", af: 10 });
+  for (const [id, count, grade] of [["zero", 1, 0], ["complete", 2, 8]]) {
+    for (let i = 1; i <= count; i++) {
+      batch.set(semesters.doc(id).collection("materias").doc(`materia${i}`), {
+        nome: `Matéria ${i}`, ac1: grade, ac2: grade, af: grade, ag: grade,
+      });
+    }
+  }
+  batch.set(semesters.doc("current").collection("materias").doc("materia1"), { nome: "Parcial atual", ac2: 6.67 });
+  for (let i = 1; i <= 13; i++) batch.set(semesters.doc(`filler-${i}`), { nome: `Sem notas ${i}` });
+  await batch.commit();
+  expect((await semesters.get()).size).toBe(20);
+
+  await page.route("**/firestore/mediaGlobal.js", async route => {
+    const response = await route.fetch();
+    const source = (await response.text()).replace("collection, getDocsFromServer", "collection, getDocsFromServer as realGetDocs");
+    const hook = `
+      function getDocsFromServer(ref) {
+        (window.__globalReads ??= []).push(ref.path);
+        return realGetDocs(ref);
+      }
+    `;
+    await route.fulfill({ response, body: source + hook });
+  });
+  await loginWithLegacySemester(page, credentials);
+  const result = page.locator("#mediaGlobal");
+  await expect(page.locator("#globalAverageStatus")).toBeHidden();
+  await expect(page.locator('#globalAverageMenu [data-mode="complete"]')).toHaveAttribute("aria-checked", "true");
+  await expect(result).toHaveText("4.00");
+  const reads = await page.evaluate(() => window.__globalReads);
+  expect(reads.sort()).toEqual([
+    `${profile.path}/medias`,
+    `${profile.path}/semestres/empty/materias`,
+    `${profile.path}/semestres/old-partial/materias`,
+  ]);
+  // Muda apenas o relógio do navegador depois de autenticar a conta de teste.
+  await page.clock.setFixedTime(new Date("2027-07-01T02:59:59Z"));
+  await chooseGlobalMode(page, "include-current");
+  await expect(result).toHaveText("3.50");
+  await page.locator("#semestreSelect").selectOption("old-partial");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Parcial antigo");
+  await expect(result).toHaveText("3.50");
+  await page.clock.setFixedTime(new Date("2027-07-01T03:00:00Z"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(result).toHaveText("4.00");
+  await chooseGlobalMode(page, "complete");
+  expect((await page.evaluate(() => window.__globalReads)).sort()).toEqual(reads);
+  expect((await averages.doc("semestre-unico").get()).data()).toEqual({ mediaGeral: 4 });
+  expect((await averages.doc("empty").get()).data()).toEqual({ mediaGeral: 9 });
+});
+
+test("média global reflete somente salvamentos confirmados e limpa os dados na troca de conta", async ({ page, cleanupUids }) => {
+  test.setTimeout(60_000);
+  const credentials = uniqueCredentials("global-save");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  const okMessage = "Notas e média geral salvas com sucesso.";
+  await page.route("**/firestore/salvarNotas.js", async route => {
+    const response = await route.fetch();
+    const source = (await response.text()).replace(
+      "async function saveSemester(materiasRef, subjectWrites, averageWrite) {",
+      `$& if (window.__failGradeSave) throw new Error("Falha de salvamento simulada");`
+    );
+    await route.fulfill({ response, body: source });
+  });
+  await login(page, credentials.email, credentials.password);
+  const select = page.locator("#semestreSelect");
+  const result = page.locator("#mediaGlobal");
+  await expect(select).toBeEnabled();
+  await expect(result).toHaveText("-");
+  const currentId = await select.inputValue();
+  const average = profile.collection("medias").doc(currentId);
+  await fillMateria(page, 1, { ac1: "0", ac2: "", af: "", ag: "" });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("-");
+  await chooseGlobalMode(page, "include-current");
+  await expect(result).toHaveText("0.00");
+  expect((await average.get()).data()).toMatchObject({ mediaGeral: 0, completo: false });
+
+  await fillMateria(page, 1, { ac1: "8", ac2: "8", af: "8", ag: "8" });
+  await expect(result).toHaveText("0.00");
+  await page.evaluate(() => { window.__failGradeSave = true; });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Falha de salvamento simulada");
+  await expect(result).toHaveText("0.00");
+  expect((await average.get()).data()?.mediaGeral).toBe(0);
+  await page.evaluate(() => { window.__failGradeSave = false; });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("8.00");
+  await chooseGlobalMode(page, "complete");
+  await expect(result).toHaveText("8.00");
+
+  await page.locator("#adicionarMateriaBtn").click();
+  await page.locator('[name="materia2_nome"]').fill("Sem avaliações");
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("-");
+  await page.locator("#removerMateriaBtn").click();
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("8.00");
+  await page.reload();
+  await expect(page.locator('#globalAverageMenu [data-mode="complete"]')).toHaveAttribute("aria-checked", "true");
+  await expect(result).toHaveText("8.00");
+  await fillMateria(page, 1, { ac1: "", ac2: "", af: "", ag: "" });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("-");
+  expect((await average.get()).exists).toBe(false);
+  const subject = profile.collection("semestres").doc(currentId).collection("materias").doc("materia1");
+  expect((await subject.get()).exists).toBe(true);
+  const year = Number(new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date()));
+  const emptyId = await addSemester(page, `${year - 1}/1`);
+  expect((await profile.collection("medias").doc(emptyId).get()).exists).toBe(false);
+
+  await select.selectOption(currentId);
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Matéria 1");
+  await fillMateria(page, 1, { ac1: "7", ac2: "7", af: "7", ag: "7" });
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await expect(result).toHaveText("7.00");
+  await page.locator("#logoutBtn").click();
+  await expect(result).toHaveText("-");
+  await expect(page.locator("#media-global")).toBeVisible();
+  await page.locator("#globalAverageMenuButton").click();
+  await expect(page.locator("#globalAverageMenu")).toBeHidden();
+  await expect(page.locator("#globalAverageAccessMsg")).toHaveText(
+    "Entre ou crie uma conta gratuita para acompanhar sua média global ao longo da graduação."
+  );
+  const other = uniqueCredentials("global-outra-conta");
+  cleanupUids.push((await createUser(other)).uid);
+  await login(page, other.email, other.password);
+  await expect(page.locator("#media-global")).toBeVisible();
+  await expect(result).toHaveText("-");
+  await expect(page.locator("#globalAverageAccessMsg")).toBeEmpty();
+  await chooseGlobalMode(page, "include-current");
+  expect((await average.get()).data()?.mediaGeral).toBe(7);
 });
 
 test("cria sem claim, alterna sem misturar notas e mantém os dados após novo login", async ({ page, cleanupUids }) => {
@@ -604,6 +771,97 @@ test("isola matérias de contas diferentes", async ({ cleanupUids }) => {
 
 test.describe("calculadora em celular", () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("média global fica visível e avisa o visitante a cada tentativa sem acessar o Firebase acadêmico", async ({ page }) => {
+    const academicRequests = [];
+    page.on("request", request => {
+      const origin = new URL(request.url()).origin;
+      if ([FIRESTORE_EMULATOR_URL, new URL(FUNCTIONS_EMULATOR_URL).origin].includes(origin)) {
+        academicRequests.push(request.url());
+      }
+    });
+
+    await page.goto("/index.html");
+    await expect(page.locator("#adicionarMateriaBtn")).toBeEnabled();
+    const panel = page.locator("#media-global");
+    const trigger = page.locator("#globalAverageMenuButton");
+    const menu = page.locator("#globalAverageMenu");
+    const message = page.locator("#globalAverageAccessMsg");
+    const hint = "Entre ou crie uma conta gratuita para acompanhar sua média global ao longo da graduação.";
+    await expect(panel).toBeVisible();
+    await expect(trigger).toBeVisible();
+    await expect(page.locator("#mediaGlobal")).toHaveText("-");
+
+    await trigger.tap();
+    await expect(message).toHaveText(hint);
+    await expect(message).toBeInViewport();
+    await expect(menu).toBeHidden();
+    await expect(message).toBeEmpty();
+    await trigger.tap();
+    await expect(message).toHaveText(hint);
+    await expect(message).toBeEmpty();
+    await trigger.press("Enter");
+    await expect(message).toHaveText(hint);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeHidden();
+    await expect(page.locator("#mediaGlobal")).toHaveText("-");
+    await expect(page).toHaveURL(/\/index\.html$/);
+    expect(academicRequests).toEqual([]);
+  });
+
+  test("menu da média global mantém o alinhamento e funciona com teclado e toque", async ({ page, cleanupUids }) => {
+    const credentials = uniqueCredentials("menu-media");
+    const user = await createUser(credentials);
+    cleanupUids.push(user.uid);
+    await seedLegacySemester(user.uid);
+    await page.setViewportSize({ width: 1200, height: 850 });
+    await loginWithLegacySemester(page, credentials);
+
+    const trigger = page.locator("#globalAverageMenuButton");
+    const menu = page.locator("#globalAverageMenu");
+    const complete = menu.getByRole("menuitemradio", { name: "Apenas semestres completos" });
+    const partial = menu.getByRole("menuitemradio", { name: "Incluir semestre atual incompleto" });
+    const positions = () => page.evaluate(() => [
+      ...document.querySelectorAll(".media-box h2, #mediaGeral, #mediaGlobal, .calculator-guide"),
+    ].map(el => Math.round(el.getBoundingClientRect().top + scrollY)));
+
+    await expect(menu).toBeHidden();
+    await expect(page.locator("#globalAverageStatus")).toBeHidden();
+    const desktop = await positions();
+    expect(desktop[0]).toBe(desktop[2]);
+    expect(desktop[1]).toBe(desktop[3]);
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    await expect(complete).toBeFocused();
+    await expect(complete).toHaveAttribute("aria-checked", "true");
+    expect(await positions()).toEqual(desktop);
+    await page.keyboard.press("ArrowDown");
+    await expect(partial).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(partial).toHaveAttribute("aria-checked", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await trigger.tap();
+    await expect(menu).toBeInViewport();
+    await expect(partial).toHaveAttribute("aria-checked", "true");
+    const light = await menu.evaluate(element => getComputedStyle(element).backgroundColor);
+    await page.locator(".theme-toggle").tap();
+    await expect(menu).toBeHidden();
+    await expect(page.locator("body")).toHaveClass(/dark-mode/);
+    await trigger.tap();
+    await expect(menu).toBeInViewport();
+    expect(await menu.evaluate(element => getComputedStyle(element).backgroundColor)).not.toBe(light);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await complete.tap();
+    await expect(menu).toBeHidden();
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
 
   test("visitante recebe aviso por toque e teclado sem acessar dados acadêmicos", async ({ page }) => {
     const academicRequests = [];
