@@ -13,8 +13,10 @@ import {
 import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
 import { trackEvent } from "../firebase/analytics.js";
+import { ANONYMOUS_SUBJECT_LIMIT, AUTHENTICATED_SUBJECT_LIMIT } from "./config.js";
 
 let msgTimeout = null;
+let activeMsgEl = null;
 let calculatorStarted = false;
 let afInProgress = false;
 let asUseTracked = false;
@@ -29,6 +31,7 @@ const removerMateriaBtn = document.getElementById("removerMateriaBtn");
 const calcularAFBtn = document.getElementById("calcularAFBtn");
 const msgEl = document.getElementById("msg");
 const semestreSelect = document.getElementById("semestreSelect");
+const semesterAccessMsg = document.getElementById("semesterAccessMsg");
 const retrySemestersBtn = document.getElementById("retrySemestersBtn");
 
 
@@ -66,18 +69,18 @@ let semesters = [];
 let selectedSemesterId = "";
 let selectionVersion = 0;
 let sessionUid = null;
+let authReady = false;
 
 onAuthStateChanged(auth, async (user) => {
+  authReady = true;
   const session = ++sessionVersion;
   selectionVersion++;
   semesters = [];
   selectedSemesterId = "";
   resetSemesterForm({ preserveDraft: sessionUid === null });
   sessionUid = user?.uid ?? null;
-  msgEl.textContent = "";
-  msgEl.classList.remove("visible");
-  semestreSelect.hidden = !user;
-  semestreSelect.disabled = true;
+  limparMensagem();
+  semestreSelect.disabled = Boolean(user);
   retrySemestersBtn.hidden = true;
   renderSemesters();
   if (user) await loadUserSemesters(session, user.uid);
@@ -89,9 +92,7 @@ retrySemestersBtn.addEventListener("click", () => {
 
 async function loadUserSemesters(session, uid) {
   retrySemestersBtn.hidden = true;
-  clearTimeout(msgTimeout);
-  msgEl.textContent = "";
-  msgEl.classList.remove("visible");
+  limparMensagem();
   let list;
   try {
     list = await getSemesters(uid);
@@ -253,12 +254,18 @@ function getNota(container, name) {
 }
 
 function adicionarMateria() {
-  const materias = materiasContainer.querySelectorAll(".materia");
+  if (!authReady || adicionarMateriaBtn.disabled) return;
 
-    if (Number(materias.length) >= 8) {
-    mostrarMensagem("Limite máximo de 8 matérias atingido.", true);
+  const materias = materiasContainer.querySelectorAll(".materia");
+  const authenticated = Boolean(auth.currentUser);
+  const limit = authenticated ? AUTHENTICATED_SUBJECT_LIMIT : ANONYMOUS_SUBJECT_LIMIT;
+  if (materias.length >= limit) {
+    const message = authenticated
+      ? `Limite máximo de ${limit} matérias atingido.`
+      : `Você atingiu o limite de ${limit} matérias. Crie uma conta gratuita para adicionar até ${AUTHENTICATED_SUBJECT_LIMIT} matérias por semestre.`;
+    mostrarMensagem(message, true);
     return;
-    }
+  }
 
   const index = materias.length + 1;
 
@@ -285,28 +292,28 @@ function removerMateria() {
   calcularTudo();
 }
 
-function mostrarMensagem(texto, erro = false) {
-  if (!msgEl) return;
+function limparMensagem() {
+  clearTimeout(msgTimeout);
+  msgTimeout = null;
+  if (!activeMsgEl) return;
 
-  // cancela timeout anterior
-  if (msgTimeout) {
-    clearTimeout(msgTimeout);
-    msgTimeout = null;
-  }
+  activeMsgEl.textContent = "";
+  activeMsgEl.classList.remove("visible");
+  activeMsgEl = null;
+}
 
-  msgEl.textContent = texto;
-  msgEl.dataset.state = erro ? "error" : "success";
-  msgEl.classList.add("visible");
-
-  msgTimeout = setTimeout(() => {
-    msgEl.textContent = "";
-    msgEl.classList.remove("visible");
-    msgTimeout = null;
-  }, 3000);
+function mostrarMensagem(texto, erro = false, target = msgEl) {
+  limparMensagem();
+  activeMsgEl = target;
+  target.textContent = texto;
+  target.dataset.state = erro ? "error" : "success";
+  target.classList.add("visible");
+  msgTimeout = setTimeout(limparMensagem, 3000);
 }
 
 function renderSemesters() {
   semestreSelect.replaceChildren(new Option("Selecione o semestre", ""));
+  if (!auth.currentUser) return;
   semestreSelect.options[0].disabled = true;
 
   for (const semester of semesters) {
@@ -321,6 +328,33 @@ function renderSemesters() {
   semestreSelect.add(addOption);
   semestreSelect.value = selectedSemesterId;
 }
+
+function interceptGuestSemesterInteraction(event, showMessage = true) {
+  if (!authReady || auth.currentUser) return;
+  event.preventDefault();
+  if (showMessage) {
+    mostrarMensagem(
+      `Entre ou crie uma conta gratuita para salvar e gerenciar até ${MAX_SEMESTERS} semestres.`,
+      true,
+      semesterAccessMsg
+    );
+  }
+}
+
+semestreSelect.addEventListener("pointerdown", event => {
+  if (event.button === 0) interceptGuestSemesterInteraction(event);
+});
+
+semestreSelect.addEventListener("click", event => {
+  // Activation without a pointer (for example, assistive technology).
+  interceptGuestSemesterInteraction(event, event.detail === 0);
+});
+
+semestreSelect.addEventListener("keydown", event => {
+  const selectionKeys = ["Enter", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "F4"];
+  const typeAhead = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+  if (selectionKeys.includes(event.key) || typeAhead) interceptGuestSemesterInteraction(event);
+});
 
 async function selectSemester(uid, id, loadOptions) {
   const selection = ++selectionVersion;

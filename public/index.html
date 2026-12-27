@@ -74,10 +74,10 @@
         <form id="formNotas" action="#" method="post">
           <input type="hidden" id="csrf_token" name="csrf_token" value="">
 
-          <select id="semestreSelect" hidden disabled aria-label="Selecionar semestre">
+          <select id="semestreSelect" disabled aria-label="Selecionar semestre">
             <option value="" disabled selected>Selecione o semestre</option>
-            <option value="add">➕ Adicionar semestre</option>
           </select>
+          <p id="semesterAccessMsg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
           <button type="button" id="retrySemestersBtn" hidden>Tentar carregar semestres novamente</button>
 
           <div id="materiasContainer">
@@ -98,7 +98,7 @@
             </div>
           </div>
 
-          <button type="button" id="adicionarMateriaBtn">Adicionar matéria</button>
+          <button type="button" id="adicionarMateriaBtn" disabled>Adicionar matéria</button>
           <button type="button" id="removerMateriaBtn">Remover matéria</button>
           <button type="button" id="salvarNotasBtn">Salvar notas</button>
           <button type="button" id="calcularAFBtn">Calcular AF</button>

@@ -21,6 +21,12 @@ async function login(page, email, password) {
   await expect(page).toHaveURL(/\/index\.html$/);
 }
 
+async function loginWithLegacySemester(page, { email, password }) {
+  await login(page, email, password);
+  await expect(page.locator("#semestreSelect")).toHaveValue("semestre-unico");
+  await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
+}
+
 async function addSemester(page, name) {
   const select = page.locator("#semestreSelect");
   page.once("dialog", dialog => dialog.accept(name));
@@ -115,7 +121,7 @@ test("carrega e preserva o semestre legado", async ({ page, cleanupUids }) => {
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome: "Cálculo I" });
   await clickAndAcceptAlert(
     page,
@@ -141,7 +147,7 @@ test("salva matérias e notas no Firestore Emulator", async ({ page, cleanupUids
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome: "Algoritmos", as: "9" });
   await page.locator("#adicionarMateriaBtn").click();
   await fillMateria(page, 2, { nome: "Física" });
@@ -171,7 +177,7 @@ test("não salva nota abaixo de zero", async ({ page, cleanupUids }) => {
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { ac1: "-1" });
   await expectInvalidSave(
     page,
@@ -186,7 +192,7 @@ test("não salva nota acima de dez", async ({ page, cleanupUids }) => {
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { ac1: "10.01" });
   await expectInvalidSave(
     page,
@@ -201,7 +207,7 @@ test("não salva matéria sem nome", async ({ page, cleanupUids }) => {
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome: "" });
   await expectInvalidSave(page, user, "Informe o nome da Matéria 1.");
 });
@@ -213,7 +219,7 @@ test("salva e recarrega literalmente nome semelhante a HTML", async ({ page, cle
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome });
   await clickAndAcceptAlert(
     page,
@@ -239,7 +245,7 @@ test("persiste a remoção de matéria após salvar e recarregar", async ({ page
   cleanupUids.push(user.uid);
 
   await seedLegacySemester(user.uid);
-  await login(page, credentials.email, credentials.password);
+  await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome: "Mantida" });
   await page.locator("#adicionarMateriaBtn").click();
   await fillMateria(page, 2, { nome: "Removida" });
@@ -402,7 +408,8 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
   await page.reload();
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Cálculo");
   await page.locator("#logoutBtn").click();
-  await expect(select).toBeHidden();
+  await expect(select).toBeVisible();
+  await expect(select.locator("option")).toHaveText(["Selecione o semestre"]);
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   await login(page, credentials.email, credentials.password);
   await select.selectOption(second);
@@ -595,13 +602,203 @@ test("isola matérias de contas diferentes", async ({ cleanupUids }) => {
   expect((await subject.get()).data()).toEqual({ nome: "Privada" });
 });
 
+test.describe("calculadora em celular", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("visitante recebe aviso por toque e teclado sem acessar dados acadêmicos", async ({ page }) => {
+    const academicRequests = [];
+    page.on("request", request => {
+      const origin = new URL(request.url()).origin;
+      if ([FIRESTORE_EMULATOR_URL, new URL(FUNCTIONS_EMULATOR_URL).origin].includes(origin)) {
+        academicRequests.push(request.url());
+      }
+    });
+
+    await page.goto("/index.html");
+    const select = page.locator("#semestreSelect");
+    const message = page.locator("#semesterAccessMsg");
+    const hint = "Entre ou crie uma conta gratuita para salvar e gerenciar até 20 semestres.";
+    await expect(select).toBeVisible();
+    await expect(select).toBeEnabled();
+    await expect(select.locator("option")).toHaveText(["Selecione o semestre"]);
+    await fillMateria(page, 1, { nome: "Rascunho no celular" });
+    for (let i = 1; i < 8; i++) await page.locator("#adicionarMateriaBtn").click();
+    await select.tap();
+    await expect(message).toHaveText(hint);
+    await expect(message).toBeInViewport();
+    await expect(message).toBeEmpty();
+    await select.tap();
+    await expect(message).toHaveText(hint);
+
+    await page.locator('[name="materia1_nome"]').focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(select).toBeFocused();
+    for (const key of ["ArrowDown", "Enter", "Space"]) {
+      await expect(message).toBeEmpty();
+      await page.keyboard.press(key);
+      await expect(message).toHaveText(hint);
+    }
+    await expect(select).toHaveValue("");
+    await expect(page.locator(".materia")).toHaveCount(8);
+    await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho no celular");
+    await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("8");
+    await expect(page).toHaveURL(/\/index\.html$/);
+    expect(academicRequests).toEqual([]);
+  });
+
+  test("mantém o seletor e as notas dentro da tela com a conta autenticada", async ({ page, cleanupUids }) => {
+    const credentials = uniqueCredentials("layout-celular");
+    const user = await createUser(credentials);
+    cleanupUids.push(user.uid);
+    await seedLegacySemester(user.uid);
+    const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+    await semesters.doc("periodo-longo").set({
+      nome: "Semestre legado com descrição acadêmica longa para conferir o seletor em uma tela estreita",
+    });
+    await semesters.doc("periodo-longo").collection("materias").doc("materia1").set({ nome: "Cálculo", ac1: 8 });
+
+    await login(page, credentials.email, credentials.password);
+    const select = page.locator("#semestreSelect");
+    await expect(select).toBeVisible();
+    await select.selectOption("periodo-longo");
+    await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Cálculo");
+
+    for (const width of [280, 320, 360, 390, 768]) {
+      await page.setViewportSize({ width, height: 844 });
+      const layout = await page.evaluate(() => {
+        const select = document.getElementById("semestreSelect");
+        const form = document.getElementById("formNotas").getBoundingClientRect();
+        const [first, second] = document.querySelectorAll(".notas input");
+        return {
+          pageWidth: document.documentElement.scrollWidth,
+          selectorFits: select.getBoundingClientRect().right <= form.right,
+          firstTwoOnSameRow: first.offsetTop === second.offsetTop,
+        };
+      });
+      expect.soft(layout.pageWidth, `Largura da página a ${width}px`).toBeLessThanOrEqual(width);
+      expect.soft(layout.selectorFits, `Seletor dentro do formulário a ${width}px`).toBe(true);
+      if (width >= 320) {
+        expect.soft(layout.firstTwoOnSameRow, `Duas colunas de notas a ${width}px`).toBe(true);
+      }
+    }
+  });
+});
+
 test("mantém oito matérias para visitantes em tela estreita", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/index.html");
-  await expect(page.locator("#semestreSelect")).toBeHidden();
+  const select = page.locator("#semestreSelect");
+  await expect(select).toBeVisible();
+  await select.click();
+  await expect(page.locator("#semesterAccessMsg")).toHaveText(
+    "Entre ou crie uma conta gratuita para salvar e gerenciar até 20 semestres."
+  );
+  await fillMateria(page, 1, { nome: "Rascunho anônimo" });
   for (let i = 1; i < 8; i++) await page.locator("#adicionarMateriaBtn").click();
-  await page.locator("#adicionarMateriaBtn").click();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.locator("#adicionarMateriaBtn").click();
+    await expect(page.locator("#msg")).toHaveText(
+      "Você atingiu o limite de 8 matérias. Crie uma conta gratuita para adicionar até 12 matérias por semestre."
+    );
+    await expect(page.locator("#msg")).toHaveAttribute("data-state", "error");
+    // Aguarda a mensagem desaparecer para provar que a segunda tentativa a exibe novamente.
+    if (attempt === 0) await expect(page.locator("#msg")).toBeEmpty();
+  }
   await expect(page.locator(".materia")).toHaveCount(8);
-  await expect(page.locator("#msg")).toHaveText("Limite máximo de 8 matérias atingido.");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho anônimo");
+  await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("8");
+  await expect(page.locator("#mediaGeral")).toHaveText("6.90");
+  await page.locator("#calcularAFBtn").click();
+  await expect(page.locator('[name="materia1_afNecessaria"]')).toHaveValue("1.78");
+  await expect(page).toHaveURL(/\/index\.html$/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
+
+test("salva, recarrega e edita doze matérias na ordem dos IDs e restaura o limite após logout", async ({ page, cleanupUids }) => {
+  test.setTimeout(60_000);
+  const credentials = uniqueCredentials("doze-materias");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  const subjects = semesters.doc("semestre-unico").collection("materias");
+  await semesters.doc("outro-periodo").set({ nome: "Outro período" });
+  await semesters.doc("outro-periodo").collection("materias").doc("materia1").set({ nome: "Outra disciplina" });
+
+  await login(page, credentials.email, credentials.password);
+  const select = page.locator("#semestreSelect");
+  await expect(select).toHaveValue("semestre-unico");
+  await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
+  const add = page.locator("#adicionarMateriaBtn");
+  for (let i = 1; i <= 12; i++) {
+    if (i > 1) await add.click();
+    const grades = { nome: `Disciplina ${i}` };
+    if (i === 10) grades.ac1 = "2";
+    if (i === 11) grades.ac1 = "6";
+    if (i === 12) grades.as = "10";
+    await fillMateria(page, i, grades);
+  }
+  await add.click();
+  await expect(page.locator(".materia")).toHaveCount(12);
+  await expect(page.locator("#msg")).toHaveText("Limite máximo de 12 matérias atingido.");
+  await expect(page.locator("#msg")).toHaveAttribute("data-state", "error");
+  await expect(page.locator('[name="materia12_media"]')).toHaveValue("8.70");
+  await expect(page.locator("#mediaGeral")).toHaveText("6.95");
+  await page.locator("#calcularAFBtn").click();
+  await expect(page.locator('[name="materia12_afNecessaria"]')).toHaveValue("1.78");
+
+  for (const width of [360, 768, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 800 });
+    const layout = await page.evaluate(() => ({
+      pageWidth: document.documentElement.scrollWidth,
+      lastInputRight: document.querySelector('[name="materia12_afNecessaria"]').getBoundingClientRect().right,
+    }));
+    expect(layout.pageWidth).toBeLessThanOrEqual(width);
+    expect(layout.lastInputRight).toBeLessThanOrEqual(width);
+  }
+
+  const savedMessage = "Notas e média geral salvas com sucesso.";
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", savedMessage);
+  expect((await subjects.get()).size).toBe(12);
+  await page.reload();
+  await expect(page.locator(".materia")).toHaveCount(12);
+  for (let i = 1; i <= 12; i++) {
+    const field = page.locator(`#materia${i}[data-materia-id="materia${i}"] [name="materia${i}_nome"]`);
+    await expect(field).toHaveValue(`Disciplina ${i}`);
+  }
+  await expect(page.locator('[name="materia10_nota1"]')).toHaveValue("2");
+  await expect(page.locator('[name="materia11_nota1"]')).toHaveValue("6");
+  await expect(page.locator('[name="materia12_nota5"]')).toHaveValue("10");
+
+  await page.locator('[name="materia10_nota1"]').fill("11");
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "A nota AC1 da Matéria 10 deve ser um número entre 0 e 10.");
+  expect((await subjects.doc("materia10").get()).data()?.ac1).toBe(2);
+  await page.locator('[name="materia10_nota1"]').fill("9");
+  await page.locator("#removerMateriaBtn").click();
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", savedMessage);
+  expect((await subjects.doc("materia10").get()).data()).toMatchObject({ nome: "Disciplina 10", ac1: 9 });
+  expect((await subjects.doc("materia11").get()).data()).toMatchObject({ nome: "Disciplina 11", ac1: 6 });
+  expect((await subjects.doc("materia12").get()).exists).toBe(false);
+  await select.selectOption("outro-periodo");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Outra disciplina");
+  await expect(page.locator(".materia")).toHaveCount(1);
+  await select.selectOption("semestre-unico");
+  await expect(page.locator(".materia")).toHaveCount(11);
+  await expect(page.locator('[name="materia10_nota1"]')).toHaveValue("9");
+
+  await page.locator("#logoutBtn").click();
+  await expect(select).toBeVisible();
+  await expect(select.locator("option")).toHaveText(["Selecione o semestre"]);
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
+  for (let i = 1; i <= 8; i++) await add.click();
+  await expect(page.locator(".materia")).toHaveCount(8);
+  await expect(page.locator("#msg")).toContainText("Crie uma conta gratuita");
+
+  const other = uniqueCredentials("outra-conta-materias");
+  cleanupUids.push((await createUser(other)).uid);
+  await login(page, other.email, other.password);
+  await expect(select).toBeEnabled();
+  await expect(page.locator(".materia")).toHaveCount(1);
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
+  expect((await subjects.get()).size).toBe(11);
 });

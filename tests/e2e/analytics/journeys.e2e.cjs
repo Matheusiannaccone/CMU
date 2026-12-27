@@ -249,7 +249,16 @@ test("usuário 2 — cadastra, calcula e salva uma vez", async ({ page, analytic
   await registerSuccessfully(page, a);
   await firstSemesterId(page);
   await fillGrades(page, 1, false);
+  for (let i = 2; i <= 12; i++) {
+    await page.locator("#adicionarMateriaBtn").click();
+    await page.locator(`[name="materia${i}_nome"]`).fill("CMU_PRIVATE_SUBJECT_CANARY");
+  }
+  await a.wait("subject_add", 11);
+  await page.locator("#adicionarMateriaBtn").click();
+  await expect(page.locator(".materia")).toHaveCount(12);
   await save(page, a, "first_save");
+  expect(a.count("subject_add")).toBe(11);
+  expect(a.sdkEvents.filter(event => event.name === "subject_add")).toHaveLength(11);
   expect(a.count("as_calculation_used")).toBe(0);
   expect(a.count("theme_change")).toBe(0);
   expect(a.count("update_profile")).toBe(0);
@@ -270,8 +279,15 @@ test("usuário 4 — visitante sem cadastro usa calculadora e AF", async ({ page
   await a.goto("/index.html", { referer: "https://parceiro.example.test/artigo" });
   expect(a.events.some(e => e.cs === "external" && e.cm === "referral")).toBeTruthy();
   await fillGrades(page);
+  for (let i = 1; i < 8; i++) await page.locator("#adicionarMateriaBtn").click();
+  await a.wait("subject_add", 7);
+  await page.locator("#adicionarMateriaBtn").click();
+  await page.locator("#adicionarMateriaBtn").click();
+  await expect(page.locator(".materia")).toHaveCount(8);
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click());
   await a.one("save_grades_unauthenticated", () => page.locator("#salvarNotasBtn").click());
+  expect(a.count("subject_add")).toBe(7);
+  expect(a.sdkEvents.filter(event => event.name === "subject_add")).toHaveLength(7);
   expect(a.count("sign_up")).toBe(0);
   expect(a.count("login")).toBe(0);
   expect(a.count("save_grades")).toBe(0);
