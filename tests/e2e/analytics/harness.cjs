@@ -58,12 +58,7 @@ function proxyModule(kind) {
         if (fault.type === 'TypeError') throw new TypeError('CMU_PRIVATE_ERROR_CANARY');
         throw Object.assign(new Error('CMU_PRIVATE_ERROR_CANARY'), {code: fault.code});
       }
-      const result = await sdk.${method}(...args);
-      ${method === "getDocsFromServer" ? `if (window.__saveBarrier && result.empty) {
-        delete window.__saveBarrier;
-        await fetch('/__analytics_e2e__/save-barrier');
-      }` : ""}
-      return result;
+      return sdk.${method}(...args);
     }`).join("\n")}`;
 }
 
@@ -85,14 +80,10 @@ const test = base.extend({
     });
     page.on("pageerror", error => errors.push(error.message));
     context.on("page", other => other.on("pageerror", error => errors.push(error.message)));
-    const saveBarrier = [];
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
       const local = ["127.0.0.1", "localhost"].includes(url.hostname);
-      if (local && url.pathname === "/__analytics_e2e__/save-barrier") {
-        saveBarrier.push(route);
-        if (saveBarrier.length === 2) await Promise.all(saveBarrier.splice(0).map(item => item.fulfill({ status: 204 })));
-      } else if (/\/g\/collect$/.test(url.pathname)) {
+      if (/\/g\/collect$/.test(url.pathname)) {
         const baseParams = Object.fromEntries(url.searchParams);
         
         const lines = (request.postData() || "").split(/\r?\n/);

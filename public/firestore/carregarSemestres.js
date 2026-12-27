@@ -2,7 +2,7 @@
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
 import { functions } from "../firebase/functions.js";
-import { collection, getDocsFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { collection, doc, getDocFromServer, getDocsFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
 import { createMateriaElement } from "../js/materiaForm.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
@@ -45,8 +45,8 @@ function setFormLoading(value) {
   updateSaveButton();
 }
 
-export function getSemesterIdForSave() {
-  return activeSemester?.uid === auth.currentUser?.uid ? activeSemester?.id : null;
+export function getSemesterForSave() {
+  return activeSemester?.uid === auth.currentUser?.uid ? activeSemester : null;
 }
 
 export async function getSemesters(uid) {
@@ -69,7 +69,28 @@ export async function initializeSemester() {
   return response.data;
 }
 
-export async function carregarMaterias(uid, semestreId, { preserveDraft = false, knownEmpty = false } = {}) {
+async function readSemesterGrades(uid, id, isCurrent) {
+  const ref = doc(db, "usuarios", uid, "semestres", id);
+  const subjects = collection(ref, "materias");
+  // The save transaction changes the revision together with the subjects.
+  // Matching reads around the query tie the form to the revision it loaded.
+  let before = await getDocFromServer(ref);
+  for (let attempt = 0; attempt < 3 && isCurrent(); attempt++) {
+    if (!before.exists()) throw new Error("Semestre não encontrado.");
+    const revision = before.data().gradesRevision ?? 0;
+    const { docs } = await getDocsFromServer(subjects);
+    if (!isCurrent()) return null;
+    const after = await getDocFromServer(ref);
+    if (after.exists() && revision === (after.data().gradesRevision ?? 0)) return { docs, revision };
+    before = after;
+  }
+  if (isCurrent()) throw new Error("O semestre foi atualizado durante o carregamento. Tente novamente.");
+  return null;
+}
+
+export async function carregarMaterias(uid, semestreId, {
+  preserveDraft = false, knownEmpty = false, replaceEmpty = false
+} = {}) {
   resetSemesterForm({ preserveDraft });
   setFormLoading(true);
   const version = loadVersion;
@@ -78,9 +99,9 @@ export async function carregarMaterias(uid, semestreId, { preserveDraft = false,
   let result = "failure";
 
   try {
-    const ref = collection(db, "usuarios", uid, "semestres", semestreId, "materias");
-    const docs = knownEmpty ? [] : (await getDocsFromServer(ref)).docs;
+    const loaded = knownEmpty ? { docs: [], revision: 0 } : await readSemesterGrades(uid, semestreId, isCurrent);
     if (!isCurrent()) return false;
+    const { docs, revision } = loaded;
     rememberLoadedSubjects(uid, semestreId, docs.map(doc => doc.data()));
 
     if (docs.length > 0) {
@@ -91,9 +112,11 @@ export async function carregarMaterias(uid, semestreId, { preserveDraft = false,
         return element;
       });
       materiasContainer.replaceChildren(...fields);
+    } else if (replaceEmpty) {
+      materiasContainer.replaceChildren(createMateriaElement(1));
     }
 
-    activeSemester = { uid, id: semestreId };
+    activeSemester = { uid, id: semestreId, revision };
     window.calcularTudo();
     result = "success";
     return true;

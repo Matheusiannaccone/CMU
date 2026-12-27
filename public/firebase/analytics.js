@@ -274,8 +274,9 @@ export function operationDuration(startedAt) {
 
 export function trackOperationFailure(operation, error) {
   const code = error?.code;
-  if (firestoreOperations.includes(operation) &&
-      (code === "permission-denied" || code === "firestore/permission-denied")) {
+  if ((firestoreOperations.includes(operation) &&
+      (code === "permission-denied" || code === "firestore/permission-denied")) ||
+      (operation === "save_semester" && code === "functions/permission-denied")) {
     void trackEvent("firestore_permission_denied", { operation });
     return;
   }
