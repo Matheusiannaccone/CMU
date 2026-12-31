@@ -100,6 +100,8 @@ Os pesos, a comparação da média com AS e a fórmula da AF continuam os mesmos
 
 `first_save` indica a primeira gravação de matérias em um semestre que estava vazio. `update_existing` inclui confirmações sem alterações, identificadas separadamente por `save_result=unchanged`. A faixa de matérias usa o conjunto confirmado pela Function. Legados com mais de 12 são recusados antes do envio e pertencem ao resultado de validação. `save_grades_unauthenticated` continua cobrindo o bloqueio anônimo. `save_grades_failure` cobre as demais falhas, com motivos controlados.
 
+Um clique em um estado idêntico ao que a Function já confirmou no formulário atual emite `save_grades_attempt`. A interface informa que as notas estão atualizadas. `save_grades` é emitido quando há uma nova confirmação da Function.
+
 ## 11. Conversão e retenção
 
 | Pergunta | Análise disponível |

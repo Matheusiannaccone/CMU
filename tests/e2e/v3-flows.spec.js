@@ -255,9 +255,15 @@ test("Etapa 6.2 acompanha alterações e valida campos por teclado a 320 px nos 
   await name.fill("Cálculo");
   await expect(name).not.toHaveAttribute("aria-invalid", "true");
   await expect(page.locator("#gradeFieldError")).toHaveCount(0);
+  const requests = [];
+  await page.route("**/saveSemesterGrades", route => {
+    if (route.request().method() === "POST") requests.push(route.request());
+    return route.continue();
+  });
   await saveAndExpect(page, "Notas salvas com sucesso!");
   await expect(status).toHaveText(saved);
   await saveAndExpect(page, "Suas notas já estão atualizadas.");
+  expect(requests).toHaveLength(1);
   const stored = await db.collection("usuarios").doc(user.uid)
     .collection("semestres").doc("semestre-unico").collection("materias").doc("materia1").get();
   expect(stored.data()).toMatchObject({ ac1: 0, ac2: null, af: null, ag: null, as: null });
@@ -350,6 +356,33 @@ test("Etapa 6.2 repete a mesma solicitação após perder a resposta e resolve c
   await expect(peer.locator('[name="materia1_nome"]')).toHaveValue("Versão salva");
   await expect(peer.locator("#gradesStatus")).toHaveText("Todas as alterações salvas");
   await peer.close();
+});
+
+test("confere a revisão ao voltar ao conteúdo anterior depois de uma resposta perdida", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("grades-return-after-loss");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  await loginWithLegacySemester(page, credentials);
+  await fillMateria(page, 1, { nome: "Versão inicial", ac1: "7" });
+  await saveAndExpect(page, "Notas salvas com sucesso!");
+
+  let received = 0;
+  await page.route("**/saveSemesterGrades", async route => {
+    if (route.request().method() !== "POST" || ++received !== 1) return route.continue();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  await fillMateria(page, 1, { nome: "Versão mais recente" });
+  await saveAndExpect(page, "Não foi possível salvar suas notas. Tente novamente.");
+  await fillMateria(page, 1, { nome: "Versão inicial" });
+  await page.locator("#salvarNotasBtn").click();
+  const dialog = page.locator("#gradesConflict");
+  await expect(dialog).toBeVisible();
+  expect(received).toBe(2);
+  await dialog.getByRole("button", { name: "Descartar rascunho e recarregar" }).click();
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Versão mais recente");
 });
 
 test("cadastra um usuário e persiste o perfil nos emuladores", async ({ page, cleanupUids }) => {

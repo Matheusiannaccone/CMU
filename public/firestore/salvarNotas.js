@@ -13,7 +13,7 @@ import {
 const materiasContainer = document.getElementById("materiasContainer");
 const salvarBtn = document.getElementById("salvarNotasBtn");
 const saveSemesterGrades = httpsCallable(functions, "saveSemesterGrades");
-const pendingRequests = new WeakMap();
+const saveRequests = new WeakMap();
 
 if (salvarBtn) salvarBtn.addEventListener("click", salvarNotas);
 
@@ -33,18 +33,6 @@ function prepareSubjects() {
     return { id, ...validateMateriaElement(element, index + 1) };
   });
   return { elements, subjects };
-}
-
-// Reuse the request ID if a lost response leaves the same draft awaiting confirmation.
-function getSaveRequest(semester, subjects) {
-  const body = { semesterId: semester.id, revision: semester.revision, subjects };
-  const key = JSON.stringify(body);
-  let pending = pendingRequests.get(semester);
-  if (pending?.key !== key) {
-    pending = { key, requestId: crypto.randomUUID() };
-    pendingRequests.set(semester, pending);
-  }
-  return { ...body, requestId: pending.requestId };
 }
 
 async function salvarNotas() {
@@ -67,15 +55,25 @@ async function salvarNotas() {
   let restoreSaveFocus = false;
   try {
     const { elements, subjects } = prepareSubjects();
+    const body = { semesterId: semester.id, revision: semester.revision, subjects };
+    const key = JSON.stringify(body);
+    const previous = saveRequests.get(semester);
+    if (previous?.key === key && previous.confirmed) {
+      confirmGradesSave(semester, subjects, false);
+      return;
+    }
+
+    // Uma tentativa pendente substitui a confirmação anterior. Se a resposta
+    // se perder, o mesmo conteúdo deve repetir a solicitação com o mesmo ID.
+    const requestId = previous?.key === key ? previous.requestId : crypto.randomUUID();
+    saveRequests.set(semester, { key, requestId });
     setSemesterSaving(true);
     beginGradesSave(semester);
     const startedAt = performance.now();
-    const { data } = await saveSemesterGrades(getSaveRequest(semester, subjects));
+    const { data } = await saveSemesterGrades({ ...body, requestId });
     confirmed = true;
     semester.revision = data.revision;
-    // Only the confirmation consumes the pending request. A lost response
-    // leaves the request available for retry and has no success event.
-    pendingRequests.delete(semester);
+    saveRequests.set(semester, { key: JSON.stringify({ ...body, revision: data.revision }), confirmed: true });
     elements.forEach((element, index) => { element.dataset.materiaId = subjects[index].id; });
     const subjectCountBand = subjects.length <= 8 ? "up_to_8" : subjects.length < AUTHENTICATED_SUBJECT_LIMIT ? "9_to_11" : "12";
     void trackEvent("save_grades", {

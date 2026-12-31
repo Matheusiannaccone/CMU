@@ -466,6 +466,11 @@ test("Etapa 6 — interesse, limites, semestres, modalidades e salvamentos confi
   await saveButton.click();
   await observed("save_grades", { save_type: "first_save", save_result: "changed", subject_count_band: "up_to_8" });
   await saveButton.click();
+  await expect(page.locator("#gradesFeedback")).toHaveText("Suas notas já estão atualizadas.");
+  expect(emissions("save_grades")).toHaveLength(1);
+  await a.goto("/index.html");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("CMU_PRIVATE_SUBJECT_CANARY");
+  await saveButton.click();
   await observed("save_grades", { save_type: "update_existing", save_result: "unchanged", subject_count_band: "up_to_8" });
 
   for (let i = 2; i <= 12; i++) {
@@ -505,7 +510,7 @@ test("Etapa 6 — interesse, limites, semestres, modalidades e salvamentos confi
   await batch.commit();
   await a.goto("/index.html");
   await expect(select).toHaveValue(first);
-  await observed("semester_load_performance", { load_source: "initial", result: "success" });
+  await observed("semester_load_performance", { load_source: "initial", result: "success" }, 2);
   const peer = await context.newPage();
   peer.on("dialog", dialog => handleDialog(dialog, "2024/1"));
   await peer.goto("/index.html");
