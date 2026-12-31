@@ -7,6 +7,7 @@ import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebas
 import { createMateriaElement } from "../js/materiaForm.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { rememberLoadedSubjects } from "./mediaGlobal.js";
+import { setGradesContext } from "../js/gradesFeedback.js";
 
 export const MAX_SEMESTERS = 20;
 
@@ -35,6 +36,7 @@ export function resetSemesterForm({ preserveDraft = false } = {}) {
   loadVersion++;
   activeSemester = null;
   if (!preserveDraft) materiasContainer.replaceChildren(createMateriaElement(1));
+  setGradesContext(null);
   window.calcularTudo();
   setFormLoading(false);
 }
@@ -127,6 +129,7 @@ export async function carregarMaterias(uid, semestreId, {
     }
 
     activeSemester = { uid, id: semestreId, revision };
+    setGradesContext(activeSemester, docs.length > 0);
     window.calcularTudo();
     result = "success";
     return true;

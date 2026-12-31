@@ -15,7 +15,7 @@
 }
 
 /* ========== FORMULÁRIO ========== */
-#legacySemesterDialog {
+.semester-dialog {
     position: fixed;
     inset: 0;
     margin: auto;
@@ -31,9 +31,9 @@
     color: inherit;
 }
 
-#legacySemesterDialog::backdrop { background: rgb(0 0 0 / 55%); }
-#legacySemesterTitle { margin-bottom: .875rem; }
-#legacySemesterDialog p { margin-bottom: .875rem; }
+.semester-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.semester-dialog h2 { margin-bottom: .875rem; }
+.semester-dialog p { margin-bottom: .875rem; }
 #legacySemesterDialog label { display: block; font-weight: 600; }
 #semestreSelect,
 #legacyPeriod {
@@ -42,10 +42,10 @@
     text-overflow: ellipsis;
 }
 #legacySemesterDialog select { margin: .375rem 0 .875rem; }
-#legacySemesterDialog,
+.semester-dialog,
 #legacySemesterNotice { overflow-wrap: anywhere; }
-#legacySemesterDialog .legacy-actions { display: flex; flex-wrap: wrap; gap: .5rem .75rem; }
-#legacySemesterDialog .legacy-actions button { margin: 0; }
+.legacy-actions, .semester-dialog-actions { display: flex; flex-wrap: wrap; gap: .5rem .75rem; }
+.legacy-actions button, .semester-dialog-actions button { margin: 0; }
 #legacySemesterDialog #confirmLegacyPeriod { font-weight: 700; }
 #legacySemesterDialog #askLegacyDefer {
     background: transparent;
@@ -69,11 +69,66 @@
 body.dark-mode #legacySemesterNotice #nameLegacySemester { color: var(--cor-texto-escuro); }
 #legacySemesterDialog #legacySemesterError { margin: .875rem 0 0; font-weight: 600; }
 
-body.dark-mode #legacySemesterDialog {
+body.dark-mode .semester-dialog {
     background: var(--cor-surface-dark);
     border-color: var(--cor-borda-escura);
     color: var(--cor-texto-escuro);
 }
+
+.semester-dialog form.semester-dialog-actions {
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.grades-feedback-line {
+    display: flex;
+    align-items: baseline;
+    gap: .45rem;
+    font-size: .9rem;
+}
+
+.grades-feedback-line:has(p:not(:empty)) { margin: .45rem 0; }
+.grades-feedback-line p { margin: 0; overflow-wrap: anywhere; }
+.grades-feedback-line > span { flex: none; }
+.grades-feedback-line:has([data-state="saved"]) { color: #17613a; }
+.grades-feedback-line:has([data-state="pending"]) { color: #765000; }
+.grades-feedback-line:has([data-state="info"]),
+.grades-feedback-line:has([data-state="saving"]) { color: #245c87; }
+.grades-feedback-line:has([data-state="error"]),
+.grades-field-error { color: #a12622; }
+
+body.dark-mode .grades-feedback-line:has([data-state="saved"]) { color: #9be0b5; }
+body.dark-mode .grades-feedback-line:has([data-state="pending"]) { color: #ffdb83; }
+body.dark-mode .grades-feedback-line:has([data-state="info"]),
+body.dark-mode .grades-feedback-line:has([data-state="saving"]) { color: #a9d6ff; }
+body.dark-mode .grades-feedback-line:has([data-state="error"]),
+body.dark-mode .grades-field-error { color: #ffaaa4; }
+
+.grades-feedback-line:has([data-state="saved"]) > span::before { content: "✓"; }
+.grades-feedback-line:has([data-state="pending"]) > span::before { content: "●"; }
+.grades-feedback-line:has([data-state="info"]) > span::before { content: "ℹ"; }
+.grades-feedback-line:has([data-state="error"]) > span::before { content: "!"; font-weight: 700; }
+.grades-feedback-line:has([data-state="saving"]) > span {
+    width: .85em;
+    height: .85em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .grades-feedback-line:has([data-state="saving"]) > span { animation: grades-spinner .8s linear infinite; }
+}
+@keyframes grades-spinner { to { transform: rotate(360deg); } }
+
+#materiasContainer input[aria-invalid="true"] {
+    outline: 2px solid #b72b24;
+    outline-offset: 2px;
+}
+body.dark-mode #materiasContainer input[aria-invalid="true"] { outline-color: #ffaaa4; }
+#materiasContainer input[aria-invalid="true"]:focus-visible { outline-style: double; outline-width: 4px; }
+.grades-field-error { margin: .5rem 0; font-size: .9rem; overflow-wrap: anywhere; }
 
 form {
     background: var(--cor-surface);

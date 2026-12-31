@@ -69,6 +69,10 @@
           <select id="semestreSelect" disabled aria-label="Selecionar semestre">
             <option value="" disabled selected>Selecione o semestre</option>
           </select>
+          <div class="grades-feedback-line">
+            <span aria-hidden="true"></span>
+            <p id="gradesStatus" role="status" aria-atomic="true"></p>
+          </div>
           <p id="semesterAccessMsg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
           <p id="legacySemesterNotice" hidden>
             <span aria-hidden="true">⚠</span> Identifique este semestre para incluí-lo na média global.
@@ -98,10 +102,14 @@
           <button type="button" id="removerMateriaBtn">Remover matéria</button>
           <button type="button" id="salvarNotasBtn">Salvar notas</button>
           <button type="button" id="calcularAFBtn">Calcular AF</button>
+          <div class="grades-feedback-line">
+            <span aria-hidden="true"></span>
+            <p id="gradesFeedback" role="status" aria-atomic="true"></p>
+          </div>
           <p id="msg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
 
-        <dialog id="legacySemesterDialog" aria-labelledby="legacySemesterTitle">
+        <dialog id="legacySemesterDialog" class="semester-dialog" aria-labelledby="legacySemesterTitle">
           <h2 id="legacySemesterTitle">Seu histórico acadêmico evoluiu!</h2>
           <section id="legacyIdentifyPanel">
             <p>Agora você pode salvar até 20 semestres gratuitamente e acompanhar sua média global.</p>
@@ -123,6 +131,15 @@
             </div>
           </section>
           <p id="legacySemesterError" role="alert" hidden></p>
+        </dialog>
+
+        <dialog id="gradesConflict" class="semester-dialog" aria-labelledby="gradesConflictTitle" aria-describedby="gradesConflictDescription">
+          <h2 id="gradesConflictTitle">Semestre atualizado em outra sessão</h2>
+          <p id="gradesConflictDescription">Há alterações locais não salvas. Você pode manter o rascunho ou recarregar as notas salvas. Recarregar descartará suas alterações locais.</p>
+          <form method="dialog" class="semester-dialog-actions">
+            <button value="keep" autofocus>Manter rascunho</button>
+            <button value="reload">Descartar rascunho e recarregar</button>
+          </form>
         </dialog>
 
         <div class="medias-container">

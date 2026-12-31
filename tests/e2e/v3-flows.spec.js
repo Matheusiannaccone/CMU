@@ -90,7 +90,7 @@ test("Etapa 6.1 identifica o semestre original após adiamento e preserva notas,
   await page.locator("#logoutBtn").click();
   await loginWithLegacySemester(page, credentials);
   await expect(dialog).toBeHidden();
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   const savedSubject = (await subject.get()).data();
   await page.locator("#nameLegacySemester").click();
   await page.route("**/migrateLegacySemester", route => route.fulfill({
@@ -189,13 +189,168 @@ async function clickAndAcceptAlert(page, selector, expectedMessage) {
   expect(message).toBe(expectedMessage);
 }
 
+async function saveAndExpect(page, expectedMessage) {
+  await page.locator("#salvarNotasBtn").click();
+  const fieldError = expectedMessage.startsWith("Informe o nome") || expectedMessage.startsWith("A nota ");
+  if (fieldError) {
+    await expect(page.locator("#gradesFeedback")).toContainText("Notas não salvas");
+    await expect(page.locator("#gradeFieldError")).toHaveText(expectedMessage);
+  } else {
+    await expect(page.locator("#gradesFeedback")).toContainText(expectedMessage);
+  }
+}
+
 async function expectInvalidSave(page, user, expectedMessage) {
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", expectedMessage);
+  await saveAndExpect(page, expectedMessage);
 
   const subjects = db.collection("usuarios").doc(user.uid)
     .collection("semestres").doc("semestre-unico").collection("materias");
   expect((await subjects.get()).empty).toBe(true);
 }
+
+test("Etapa 6.2 acompanha alterações e valida campos por teclado a 320 px nos dois temas", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("grades-feedback");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await loginWithLegacySemester(page, credentials);
+  const dialogs = [];
+  page.on("dialog", async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+  const status = page.locator("#gradesStatus");
+  const save = page.locator("#salvarNotasBtn");
+  const name = page.getByRole("textbox", { name: "Nome da matéria 1" });
+  const grade = page.getByRole("spinbutton", { name: "Nota AC1 da matéria 1" });
+  const saved = "Todas as alterações salvas";
+  const dirty = "Alterações não salvas";
+  await expect(status).toHaveText(saved);
+  await grade.fill("0");
+  await expect(status).toHaveText(dirty);
+  await grade.fill("");
+  await expect(status).toHaveText(saved);
+  await name.fill("Cálculo");
+  await expect(status).toHaveText(dirty);
+  await name.fill("");
+  await expect(status).toHaveText(saved);
+  await page.locator("#adicionarMateriaBtn").click();
+  await expect(status).toHaveText(dirty);
+  await page.locator("#removerMateriaBtn").click();
+  await expect(status).toHaveText(saved);
+
+  await grade.fill("0");
+  await save.press("Enter");
+  await expect(name).toBeFocused();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await expect(name).toHaveAccessibleDescription("Informe o nome da Matéria 1.");
+  await expect(page.locator("#gradesFeedback")).toContainText("Notas não salvas");
+  await expect(grade).toHaveValue("0");
+  const readColor = () => page.locator("#gradesFeedback").evaluate(el => getComputedStyle(el).color);
+  const firstColor = await readColor();
+  const fitsViewport = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+  expect(await fitsViewport()).toBe(true);
+  await page.locator(".theme-toggle").click();
+  expect(await readColor()).not.toBe(firstColor);
+  expect(await fitsViewport()).toBe(true);
+
+  await name.fill("Cálculo");
+  await expect(name).not.toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#gradeFieldError")).toHaveCount(0);
+  await saveAndExpect(page, "Notas salvas com sucesso!");
+  await expect(status).toHaveText(saved);
+  await saveAndExpect(page, "Suas notas já estão atualizadas.");
+  const stored = await db.collection("usuarios").doc(user.uid)
+    .collection("semestres").doc("semestre-unico").collection("materias").doc("materia1").get();
+  expect(stored.data()).toMatchObject({ ac1: 0, ac2: null, af: null, ag: null, as: null });
+  expect(dialogs).toEqual([]);
+});
+
+test("Etapa 6.2 confirma o conteúdo enviado e ignora a resposta tardia após trocar de semestre", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("grades-inflight");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  await loginWithLegacySemester(page, credentials);
+  const second = await addSemester(page, "2024/2");
+  const select = page.locator("#semestreSelect");
+  const status = page.locator("#gradesStatus");
+  const save = page.locator("#salvarNotasBtn");
+  const grade = page.getByRole("spinbutton", { name: "Nota AC1 da matéria 1" });
+  await select.selectOption("semestre-unico");
+  await expect(status).toHaveText("Todas as alterações salvas");
+  await fillMateria(page, 1, { nome: "Cálculo", ac1: "3" });
+
+  const requests = [];
+  await page.route("**/saveSemesterGrades", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch();
+    requests.push({ route, response });
+  });
+  await save.click();
+  await expect(status).toHaveText("Salvando...");
+  await expect(save).toBeDisabled();
+  await grade.fill("4");
+  await expect.poll(() => requests.length).toBe(1);
+  await requests[0].route.fulfill({ response: requests[0].response });
+  await expect(status).toHaveText("Alterações não salvas");
+  await expect(grade).toHaveValue("4");
+  await expect(page.locator("#gradesFeedback")).toHaveText("Notas salvas com sucesso!");
+
+  await save.click();
+  await expect.poll(() => requests.length).toBe(2);
+  await select.selectOption(second);
+  await expect(status).toHaveText("Todas as alterações salvas");
+  await fillMateria(page, 1, { nome: "Física", ac1: "9" });
+  await requests[1].route.fulfill({ response: requests[1].response });
+  await expect(save).toBeEnabled();
+  await expect(status).toHaveText("Alterações não salvas");
+  await expect(page.locator("#gradesFeedback")).toBeEmpty();
+  await expect(grade).toHaveValue("9");
+});
+
+test("Etapa 6.2 repete a mesma solicitação após perder a resposta e resolve conflitos no diálogo", async ({ page, context, cleanupUids }) => {
+  const credentials = uniqueCredentials("grades-retry");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  await seedLegacySemester(user.uid);
+  await loginWithLegacySemester(page, credentials);
+  const peer = await context.newPage();
+  await peer.goto("/index.html");
+  await expect(peer.locator("#gradesStatus")).toHaveText("Todas as alterações salvas");
+  await fillMateria(peer, 1, { nome: "Rascunho da outra aba" });
+  const requests = [];
+  await page.route("**/saveSemesterGrades", async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    requests.push(route.request().postDataJSON().data);
+    if (requests.length !== 1) return route.continue();
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await route.abort();
+  });
+  await fillMateria(page, 1, { nome: "Versão salva", ac1: "0" });
+  await saveAndExpect(page, "Não foi possível salvar suas notas. Tente novamente.");
+  await expect(page.locator("#gradesStatus")).toHaveText("Alterações não salvas");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Versão salva");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
+  expect(requests).toHaveLength(2);
+  expect(requests[1]).toEqual(requests[0]);
+
+  const dialog = peer.locator("#gradesConflict");
+  await peer.locator("#salvarNotasBtn").click();
+  await expect(dialog).toBeVisible();
+  const keep = dialog.getByRole("button", { name: "Manter rascunho" });
+  await expect(keep).toBeFocused();
+  await keep.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(peer.locator("#salvarNotasBtn")).toBeFocused();
+  await expect(peer.locator('[name="materia1_nome"]')).toHaveValue("Rascunho da outra aba");
+  await expect(peer.locator("#gradesStatus")).toHaveText("Alterações não salvas");
+  await peer.locator("#salvarNotasBtn").click();
+  await dialog.getByRole("button", { name: "Descartar rascunho e recarregar" }).press("Enter");
+  await expect(dialog).toBeHidden();
+  await expect(peer.locator('[name="materia1_nome"]')).toHaveValue("Versão salva");
+  await expect(peer.locator("#gradesStatus")).toHaveText("Todas as alterações salvas");
+  await peer.close();
+});
 
 test("cadastra um usuário e persiste o perfil nos emuladores", async ({ page, cleanupUids }) => {
   const credentials = uniqueCredentials("cadastro");
@@ -244,10 +399,9 @@ test("carrega e preserva o semestre legado", async ({ page, cleanupUids }) => {
   await seedLegacySemester(user.uid);
   await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome: "Cálculo I" });
-  await clickAndAcceptAlert(
+  await saveAndExpect(
     page,
-    "#salvarNotasBtn",
-    "Notas e média geral salvas com sucesso."
+    "Notas salvas com sucesso!"
   );
 
   const userRef = db.collection("usuarios").doc(user.uid);
@@ -272,10 +426,9 @@ test("salva matérias e notas no Firestore Emulator", async ({ page, cleanupUids
   await fillMateria(page, 1, { nome: "Algoritmos", as: "9" });
   await page.locator("#adicionarMateriaBtn").click();
   await fillMateria(page, 2, { nome: "Física" });
-  await clickAndAcceptAlert(
+  await saveAndExpect(
     page,
-    "#salvarNotasBtn",
-    "Notas e média geral salvas com sucesso."
+    "Notas salvas com sucesso!"
   );
 
   const materias = await db.collection("usuarios").doc(user.uid)
@@ -342,10 +495,9 @@ test("salva e recarrega literalmente nome semelhante a HTML", async ({ page, cle
   await seedLegacySemester(user.uid);
   await loginWithLegacySemester(page, credentials);
   await fillMateria(page, 1, { nome });
-  await clickAndAcceptAlert(
+  await saveAndExpect(
     page,
-    "#salvarNotasBtn",
-    "Notas e média geral salvas com sucesso."
+    "Notas salvas com sucesso!"
   );
 
   const materiaRef = db.collection("usuarios").doc(user.uid)
@@ -370,10 +522,10 @@ test("persiste a remoção de matéria após salvar e recarregar", async ({ page
   await fillMateria(page, 1, { nome: "Mantida" });
   await page.locator("#adicionarMateriaBtn").click();
   await fillMateria(page, 2, { nome: "Removida" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
 
   await page.locator("#removerMateriaBtn").click();
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
 
   const materiasRef = db.collection("usuarios").doc(user.uid)
     .collection("semestres").doc("semestre-unico").collection("materias");
@@ -573,7 +725,7 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   const user = await createUser(credentials);
   cleanupUids.push(user.uid);
   const profile = db.collection("usuarios").doc(user.uid);
-  const okMessage = "Notas e média geral salvas com sucesso.";
+  const okMessage = "Notas salvas com sucesso!";
   await page.route("**/saveSemesterGrades", async route => {
     if (!await page.evaluate(() => window.__failGradeSave)) return route.continue();
     await route.fulfill({
@@ -590,7 +742,7 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   const currentId = await select.inputValue();
   const average = profile.collection("medias").doc(currentId);
   await fillMateria(page, 1, { ac1: "0", ac2: "", af: "", ag: "" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("-");
   await chooseGlobalMode(page, "include-current");
   await expect(result).toHaveText("0.00");
@@ -599,27 +751,27 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   await fillMateria(page, 1, { ac1: "8", ac2: "8", af: "8", ag: "8" });
   await expect(result).toHaveText("0.00");
   await page.evaluate(() => { window.__failGradeSave = true; });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Falha de salvamento simulada");
+  await saveAndExpect(page, "Não foi possível salvar suas notas. Tente novamente.");
   await expect(result).toHaveText("0.00");
   expect((await average.get()).data()?.mediaGeral).toBe(0);
   await page.evaluate(() => { window.__failGradeSave = false; });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("8.00");
   await chooseGlobalMode(page, "complete");
   await expect(result).toHaveText("8.00");
 
   await page.locator("#adicionarMateriaBtn").click();
   await page.locator('[name="materia2_nome"]').fill("Sem avaliações");
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("-");
   await page.locator("#removerMateriaBtn").click();
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("8.00");
   await page.reload();
   await expect(page.locator('#globalAverageMenu [data-mode="complete"]')).toHaveAttribute("aria-checked", "true");
   await expect(result).toHaveText("8.00");
   await fillMateria(page, 1, { ac1: "", ac2: "", af: "", ag: "" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("-");
   expect((await average.get()).exists).toBe(false);
   const subject = profile.collection("semestres").doc(currentId).collection("materias").doc("materia1");
@@ -631,10 +783,12 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   await select.selectOption(currentId);
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Matéria 1");
   await fillMateria(page, 1, { ac1: "7", ac2: "7", af: "7", ag: "7" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", okMessage);
+  await saveAndExpect(page, okMessage);
   await expect(result).toHaveText("7.00");
   await page.locator("#logoutBtn").click();
   await expect(result).toHaveText("-");
+  await expect(page.locator("#gradesStatus")).toBeEmpty();
+  await saveAndExpect(page, "Entre ou crie uma conta gratuita para salvar suas notas.");
   await expect(page.locator("#media-global")).toBeVisible();
   await page.locator("#globalAverageMenuButton").click();
   await expect(page.locator("#globalAverageMenu")).toBeHidden();
@@ -645,6 +799,7 @@ test("média global reflete somente salvamentos confirmados e limpa os dados na 
   cleanupUids.push((await createUser(other)).uid);
   await login(page, other.email, other.password);
   await expect(page.locator("#media-global")).toBeVisible();
+  await expect(page.locator("#gradesStatus")).toHaveText("Todas as alterações salvas");
   await expect(result).toHaveText("-");
   await expect(page.locator("#globalAverageAccessMsg")).toBeEmpty();
   await chooseGlobalMode(page, "include-current");
@@ -669,12 +824,12 @@ test("cria sem claim, alterna sem misturar notas e mantém os dados após novo l
 
   const first = await addSemester(page, "2024/1");
   await fillMateria(page, 1, { nome: "Cálculo" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   const second = await addSemester(page, "2024/2");
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("");
   await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("");
   await fillMateria(page, 1, { nome: "Física", ac1: "4" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
 
   for (const [id, name, ac1] of [[first, "Cálculo", 8], [second, "Física", 4]]) {
     const saved = await semesters.doc(id).collection("materias").doc("materia1").get();
@@ -744,7 +899,7 @@ test("abre o período mais recente sem reordenar o seletor nem desfazer uma sele
   await select.selectOption("older");
   await expect(subject).toHaveValue("Matéria antiga");
   await ac1.fill("6");
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   await expect(select).toHaveValue("older");
   expect((await semesters.doc("older").collection("materias").doc("materia1").get()).data()?.ac1).toBe(6);
   expect((await semesters.doc("recent").collection("materias").doc("materia1").get()).data()?.ac1).toBe(9);
@@ -792,7 +947,7 @@ test("permite repetir falhas de consulta e criação sem perder o rascunho", asy
   expect(attempts).toBe(0);
 
   await fillMateria(page, 1, { nome: "Rascunho", ac1: "7" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Selecione ou crie um semestre antes de salvar suas notas.");
+  await saveAndExpect(page, "Selecione ou crie um semestre antes de salvar suas notas.");
   await retry.click();
   await expect(retry).toBeVisible();
   await expect(page.locator("#msg")).toHaveText("Não foi possível criar o primeiro semestre. Tente novamente.");
@@ -803,7 +958,7 @@ test("permite repetir falhas de consulta e criação sem perder o rascunho", asy
   const id = await select.inputValue();
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Rascunho");
   await expect(page.locator('[name="materia1_nota1"]')).toHaveValue("7");
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   expect((await semesters.doc(id).collection("materias").doc("materia1").get()).data())
     .toMatchObject({ nome: "Rascunho", ac1: 7 });
 });
@@ -864,7 +1019,7 @@ test("recusa duplicatas e períodos futuros e preserva documentos antigos", asyn
   await select.selectOption("historic");
   await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
   await fillMateria(page, 1, { nome: "Matéria antiga" });
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   expect((await semesters.doc("historic").collection("materias").doc("materia1").get()).data()?.nome)
     .toBe("Matéria antiga");
   page.once("dialog", dialog => dialog.accept(` ${year - 1} / 01 `));
@@ -1208,8 +1363,8 @@ test("salva, recarrega e edita doze matérias na ordem dos IDs e restaura o limi
     expect(layout.lastInputRight).toBeLessThanOrEqual(width);
   }
 
-  const savedMessage = "Notas e média geral salvas com sucesso.";
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", savedMessage);
+  const savedMessage = "Notas salvas com sucesso!";
+  await saveAndExpect(page, savedMessage);
   expect((await subjects.get()).size).toBe(12);
   await page.reload();
   await expect(page.locator(".materia")).toHaveCount(12);
@@ -1222,11 +1377,11 @@ test("salva, recarrega e edita doze matérias na ordem dos IDs e restaura o limi
   await expect(page.locator('[name="materia12_nota5"]')).toHaveValue("10");
 
   await page.locator('[name="materia10_nota1"]').fill("11");
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "A nota AC1 da Matéria 10 deve ser um número entre 0 e 10.");
+  await saveAndExpect(page, "A nota AC1 da Matéria 10 deve ser um número entre 0 e 10.");
   expect((await subjects.doc("materia10").get()).data()?.ac1).toBe(2);
   await page.locator('[name="materia10_nota1"]').fill("9");
   await page.locator("#removerMateriaBtn").click();
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", savedMessage);
+  await saveAndExpect(page, savedMessage);
   expect((await subjects.doc("materia10").get()).data()).toMatchObject({ nome: "Disciplina 10", ac1: 9 });
   expect((await subjects.doc("materia11").get()).data()).toMatchObject({ nome: "Disciplina 11", ac1: 6 });
   expect((await subjects.doc("materia12").get()).exists).toBe(false);
@@ -1326,11 +1481,10 @@ test("preserva matérias legadas excedentes até o usuário reduzir a quantidade
   await batch.commit();
   await loginWithLegacySemester(page, credentials);
   await expect(page.locator(".materia")).toHaveCount(13);
-  await clickAndAcceptAlert(page, "#salvarNotasBtn",
-    "Este semestre tem mais de 12 matérias. Reduza a quantidade antes de salvar.");
+  await saveAndExpect(page, "Este semestre tem mais de 12 matérias. Reduza a quantidade antes de salvar.");
   expect((await subjects.get()).size).toBe(13);
   await page.locator("#removerMateriaBtn").click();
-  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  await saveAndExpect(page, "Notas salvas com sucesso!");
   expect((await subjects.get()).size).toBe(12);
   expect((await subjects.doc("legado1").get()).data().ac1).toBe(0);
   expect((await subjects.doc("legado13").get()).exists).toBe(false);

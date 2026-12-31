@@ -148,6 +148,8 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
   await a.one("subject_remove", () => page.locator("#removerMateriaBtn").click());
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click(), { minimum_mode: "default" });
   await a.one("save_grades_unauthenticated", () => page.locator("#salvarNotasBtn").click());
+  await expect(page.locator("#gradesStatus")).toBeEmpty();
+  await expect(page.locator("#gradesFeedback")).toHaveText("Entre ou crie uma conta gratuita para salvar suas notas.");
   await navigation(page, a, '.site-nav a[href="sobre.html"]', "main_menu", "about");
   await navigation(page, a, '.site-footer-links a[href="contato.html"]', "footer", "contact");
   await navigation(page, a, '.site-footer-links a[href="privacidade.html"]', "footer", "privacy");
@@ -180,7 +182,6 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
   await a.wait("calculator_start", 2);
   // Both tabs load revision zero. Only the first confirmed save emits success.
   const peer = await context.newPage();
-  peer.on("dialog", dialog => dialog.dismiss());
   await peer.goto("/index.html");
   await expect(peer.locator("#logoutBtn")).toBeVisible();
   await expect(peer.locator("#salvarNotasBtn")).toBeEnabled();
@@ -190,9 +191,12 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
   await peer.locator('[name="materia1_nome"]').fill(peerDraft);
   const beforeConcurrent = a.count("save_grades");
   await save(page, a, "first_save");
-  const conflict = peer.waitForEvent("dialog");
   await peer.locator("#salvarNotasBtn").click();
-  expect((await conflict).message()).toContain("atualizado em outra sessão");
+  const conflict = peer.locator("#gradesConflict");
+  await expect(conflict).toContainText("Semestre atualizado em outra sessão");
+  await expect(conflict).toBeVisible();
+  await conflict.getByRole("button", { name: "Manter rascunho" }).click();
+  await expect(conflict).toBeHidden();
   await expect.poll(() => a.sdkEvents.filter(event => event.name === "save_grades_failure" &&
     event.payload.save_failure_reason === "conflict").length).toBe(1);
   await expect(peer.locator('[name="materia1_nome"]')).toHaveValue(peerDraft);

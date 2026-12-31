@@ -5,6 +5,10 @@ import { carregarMaterias, getSemesterForSave, setSemesterSaving } from "./carre
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { AUTHENTICATED_SUBJECT_LIMIT } from "../js/config.js";
 import { MateriaValidationError, validateMateriaElement } from "../js/materiaForm.js";
+import {
+  askToReloadGrades, beginGradesSave, confirmGradesSave, finishGradesSave,
+  setGradesFeedback, showGradesValidation
+} from "../js/gradesFeedback.js";
 
 const materiasContainer = document.getElementById("materiasContainer");
 const salvarBtn = document.getElementById("salvarNotasBtn");
@@ -49,20 +53,22 @@ async function salvarNotas() {
   const user = auth.currentUser;
   if (!user) {
     void trackEvent("save_grades_unauthenticated");
-    alert("Você precisa estar logado para salvar.");
+    setGradesFeedback("info", "Entre ou crie uma conta gratuita para salvar suas notas.");
     return;
   }
   const semester = getSemesterForSave();
   if (!semester) {
     void trackEvent("save_grades_failure", { save_failure_reason: "no_semester" });
-    alert("Selecione ou crie um semestre antes de salvar suas notas.");
+    setGradesFeedback("error", "Selecione ou crie um semestre antes de salvar suas notas.");
     return;
   }
 
   let confirmed = false;
+  let restoreSaveFocus = false;
   try {
     const { elements, subjects } = prepareSubjects();
     setSemesterSaving(true);
+    beginGradesSave(semester);
     const startedAt = performance.now();
     const { data } = await saveSemesterGrades(getSaveRequest(semester, subjects));
     confirmed = true;
@@ -83,7 +89,7 @@ async function salvarNotas() {
         detail: { user, id: semester.id, average: data.average }
       }));
       if (getSemesterForSave() === semester) {
-        alert(data.changed ? "Notas e média geral salvas com sucesso." : "As notas já estão atualizadas.");
+        confirmGradesSave(semester, subjects, data.changed);
       }
     }
   } catch (error) {
@@ -94,21 +100,32 @@ async function salvarNotas() {
     }
     if (auth.currentUser !== user || getSemesterForSave() !== semester) return;
     if (error.code === "functions/failed-precondition") {
-      const reload = confirm("Este semestre foi atualizado em outra sessão. Recarregue os dados antes de salvar novamente. Recarregar agora descartará as alterações ainda não salvas.");
+      finishGradesSave();
+      setGradesFeedback("error", "Notas não salvas. Recarregue o semestre atualizado em outra sessão para salvar novamente.");
+      const reload = await askToReloadGrades();
+      if (auth.currentUser !== user || getSemesterForSave() !== semester) return;
       if (reload) {
         try {
           await carregarMaterias(user.uid, semester.id, { preserveDraft: true, replaceEmpty: true });
         } catch {
-          alert("Não foi possível recarregar as matérias. Selecione o semestre novamente para tentar.");
+          if (auth.currentUser === user) {
+            setGradesFeedback("error", "Notas não salvas. Não foi possível recarregar as matérias. Selecione o semestre novamente para tentar.");
+          }
         }
+      } else {
+        restoreSaveFocus = true;
       }
     } else if (error instanceof MateriaValidationError) {
-      alert(error.message);
+      showGradesValidation(error);
     } else {
       trackOperationFailure("save_semester", error);
-      alert(error.message || "Não foi possível salvar as notas.");
+      setGradesFeedback("error", error.code === "functions/invalid-argument"
+        ? "Notas não salvas. Revise os nomes e as notas das matérias."
+        : "Não foi possível salvar suas notas. Tente novamente.");
     }
   } finally {
     setSemesterSaving(false);
+    finishGradesSave();
+    if (restoreSaveFocus && getSemesterForSave() === semester) salvarBtn.focus();
   }
 }

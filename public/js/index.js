@@ -12,6 +12,7 @@ import {
 } from "../firestore/carregarSemestres.js";
 import { calcularAF } from "./calcularAF.js";
 import { createMateriaElement } from "./materiaForm.js";
+import { updateGradesStatus } from "./gradesFeedback.js";
 import { trackEvent } from "../firebase/analytics.js";
 import { ANONYMOUS_SUBJECT_LIMIT, AUTHENTICATED_SUBJECT_LIMIT } from "./config.js";
 import { initialSemester, normalizeSemesterPeriod } from "./academicSummary.js";
@@ -189,6 +190,7 @@ if (materiasContainer) {
       }
     }
     calcularTudo(editedSubject);
+    if (input instanceof HTMLInputElement && !input.readOnly) updateGradesStatus(input);
   });
 }
 
@@ -307,6 +309,7 @@ function adicionarMateria() {
   const div = createMateriaElement(index);
 
   materiasContainer.appendChild(div);
+  updateGradesStatus();
   trackCalculatorStart();
   void trackEvent("subject_add");
   if (index === limit) void trackEvent("academic_limit_reached", { limit_type: limitType, result: "reached" });
@@ -322,6 +325,7 @@ function removerMateria() {
   }
 
   materias[materias.length - 1].remove();
+  updateGradesStatus();
   trackCalculatorStart();
   void trackEvent("subject_remove");
   mostrarMensagem("Matéria removida.");
