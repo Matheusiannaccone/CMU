@@ -85,6 +85,7 @@ function loadFunctions(overrides = {}) {
 
   const modules = {
     "./semesterGrades": require("../semesterGrades"),
+    "./legacySemester": require("../legacySemester"),
     "./accountLifecycle": require("../accountLifecycle"),
     "firebase-functions/v2/https": {
       onCall: (_options, handler) => handler,

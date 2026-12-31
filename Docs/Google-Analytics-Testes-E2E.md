@@ -13,7 +13,7 @@ As análises implementadas abrangem:
 - Qualidade: recuperação da 404, falhas classificadas do reCAPTCHA, permissão Firestore, rede e erros nativos de JavaScript que interrompem ações. Não existe captura global indiscriminada de erros.
 - Desempenho: `duration_ms` em login, falha de login, salvamento confirmado e carregamento de semestre com sucesso/falha. Usa `performance.now()`, mínimo de 100 ms e arredondamento em intervalos de 100 ms.
 
-O catálogo atual contém **39 eventos personalizados**. Os cinco primeiros cenários preservam a cobertura histórica de 34 eventos. A jornada da Etapa 6 acrescenta interesse, limites, criação manual e automática, origem do carregamento, modalidades e resultado do salvamento. A [referência técnica](Google-Analytics-Referencia-Tecnica.md) detalha parâmetros, gatilhos e deduplicação.
+O catálogo atual contém **44 eventos personalizados**. As cinco jornadas históricas preservam a cobertura dos 34 eventos originais. A jornada da Etapa 6 acrescenta interesse, limites, criação manual e automática, origem do carregamento, modalidades e resultado do salvamento. A jornada da Etapa 6.1 verifica os cinco eventos de identificação de semestres antigos, os três valores de `migration_source`, a falha de comunicação e a oposição à coleta. Consulte a [referência técnica](Google-Analytics-Referencia-Tecnica.md) e o [roteiro da Etapa 6.1](CMU-Etapa-6.1-Validacao.md).
 
 ## Jornadas históricas e Etapa 6
 

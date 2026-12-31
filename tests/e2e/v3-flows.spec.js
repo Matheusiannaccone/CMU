@@ -45,8 +45,123 @@ async function chooseGlobalMode(page, value) {
 async function seedLegacySemester(uid) {
   const userRef = db.collection("usuarios").doc(uid);
   await userRef.update({ semestreUnicoId: "semestre-unico" });
-  await userRef.collection("semestres").doc("semestre-unico").set({ nome: "Semestre atual" });
+  await userRef.collection("semestres").doc("semestre-unico").set({
+    nome: "Semestre atual", legacyIdentificationDeferred: true,
+  });
 }
+
+test("Etapa 6.1 identifica o semestre original após adiamento e preserva notas, zero e IDs", async ({ page, cleanupUids }) => {
+  test.setTimeout(90_000);
+  const credentials = uniqueCredentials("migration");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  await profile.update({ semestreUnicoId: "semestre-unico" });
+  const semesters = profile.collection("semestres");
+  const legacy = semesters.doc("semestre-unico");
+  const average = profile.collection("medias").doc(legacy.id);
+  const subject = legacy.collection("materias").doc("disciplina-original");
+  await legacy.set({ nome: "Semestre atual", createdAt: new Date() });
+  await subject.set({ nome: "Cálculo", ac1: 0 });
+  await average.set({ mediaGeral: 7 });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await loginWithLegacySemester(page, credentials);
+  const dialog = page.locator("#legacySemesterDialog");
+  await expect(dialog).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  const period = page.locator("#legacyPeriod");
+  const current = await period.inputValue();
+  expect(current).toMatch(/^\d{4}\/[12]$/);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Decidir depois" }).click();
+  await expect(dialog.getByRole("heading")).toHaveText("Atenção!");
+  await dialog.getByRole("button", { name: "Nomear o semestre" }).click();
+  await expect(period).toHaveValue(current);
+  await dialog.getByRole("button", { name: "Decidir depois" }).click();
+  await dialog.getByRole("button", { name: "Estou ciente disso" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#legacySemesterNotice")).toBeVisible();
+  await expect(page.locator("#mediaGlobal")).toHaveText("-");
+  await chooseGlobalMode(page, "include-current");
+  await expect(page.locator("#mediaGlobal")).toHaveText("-");
+  await page.locator("#logoutBtn").click();
+  await loginWithLegacySemester(page, credentials);
+  await expect(dialog).toBeHidden();
+  await clickAndAcceptAlert(page, "#salvarNotasBtn", "Notas e média geral salvas com sucesso.");
+  const savedSubject = (await subject.get()).data();
+  await page.locator("#nameLegacySemester").click();
+  await page.route("**/migrateLegacySemester", route => route.fulfill({
+    status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+    json: { error: { status: "UNAVAILABLE", message: "Falha simulada" } }
+  }), { times: 1 });
+  await page.locator("#confirmLegacyPeriod").click();
+  await expect(page.locator("#legacySemesterError")).toBeVisible();
+  await expect(period).toHaveValue(current);
+  await page.locator("#confirmLegacyPeriod").click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(current);
+  await expect(page.locator("#mediaGlobal")).toHaveText("-");
+  await chooseGlobalMode(page, "include-current");
+  await expect(page.locator("#mediaGlobal")).toHaveText("0.00");
+  expect((await semesters.get()).docs.map(doc => doc.id)).toEqual([legacy.id]);
+  expect((await subject.get()).data()).toEqual(savedSubject);
+  expect((await average.get()).data()).toMatchObject({ mediaGeral: 0, completo: false });
+  expect((await profile.get()).data().semestreUnicoId).toBe(legacy.id);
+  await page.reload();
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(current);
+  await expect(dialog).toBeHidden();
+
+  const second = uniqueCredentials("migration-other");
+  const other = await createUser(second);
+  cleanupUids.push(other.uid);
+  await db.collection("usuarios").doc(other.uid).collection("semestres").doc(legacy.id)
+    .set({ nome: "Semestre atual" });
+  await page.locator("#logoutBtn").click();
+  await loginWithLegacySemester(page, second);
+  await expect(dialog).toBeVisible();
+});
+
+test("Etapa 6.1 valida períodos, preserva revisões e serializa confirmações concorrentes", async ({ cleanupUids }) => {
+  const credentials = uniqueCredentials("migration-api");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+  const profile = db.collection("usuarios").doc(user.uid);
+  const semesters = profile.collection("semestres");
+  const legacy = semesters.doc("id-arbitrario");
+  const materias = legacy.collection("materias");
+  await legacy.set({ nome: "Histórico anterior", gradesRevision: 4 });
+  await materias.doc("nota-zero").set({ nome: "Cálculo", ac1: 0, ac2: 0, af: 0, ag: 0 });
+  await profile.collection("medias").doc(legacy.id).set({ mediaGeral: 7 });
+  const year = Number(new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "America/Sao_Paulo" }).format(new Date()));
+  const chosen = `${year - 1}/2`;
+  const taken = `${year - 1}/1`;
+  await semesters.doc("semestre-unico").set({ nome: taken });
+  const { idToken } = await signInWithPassword(credentials.email, credentials.password);
+  const call = async (period, semesterId = legacy.id) => {
+    const response = await fetch(`${FUNCTIONS_EMULATOR_URL}/migrateLegacySemester`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ data: { action: "identify", semesterId, period } }),
+    });
+    return response.json();
+  };
+  expect((await call(taken)).error.status).toBe("ALREADY_EXISTS");
+  expect((await call(`${year + 1}/1`)).error.status).toBe("INVALID_ARGUMENT");
+  expect((await call(`${year - 11}/1`)).error.status).toBe("INVALID_ARGUMENT");
+  expect((await call(taken, "semestre-unico")).error.status).toBe("FAILED_PRECONDITION");
+  const results = await Promise.all([call(chosen), call(chosen)]);
+  expect(results.map(body => body.result.changed).sort()).toEqual([false, true]);
+  expect((await call(chosen)).result).toMatchObject({ changed: false, average: { mediaGeral: 0, completo: true } });
+  expect((await call(`${year - 2}/1`)).error.status).toBe("FAILED_PRECONDITION");
+  expect((await legacy.get()).data()).toMatchObject({ nome: chosen, gradesRevision: 4 });
+  expect((await profile.collection("medias").doc(legacy.id).get()).data()).toMatchObject({
+    mediaGeral: 0, mediaGeralLegada: 7, completo: true,
+  });
+  expect((await materias.get()).docs.map(doc => doc.id)).toEqual(["nota-zero"]);
+});
 
 async function fillMateria(page, index, values = {}) {
   const defaults = { nome: `Matéria ${index}`, ac1: "8", ac2: "7", af: "6", ag: "9", as: "" };
@@ -408,7 +523,9 @@ test("média global usa dados salvos, resolve legados e alterna modalidades sem 
     }
   }
   batch.set(semesters.doc("current").collection("materias").doc("materia1"), { nome: "Parcial atual", ac2: 6.67 });
-  for (let i = 1; i <= 13; i++) batch.set(semesters.doc(`filler-${i}`), { nome: `Sem notas ${i}` });
+  for (let i = 1; i <= 13; i++) batch.set(semesters.doc(`filler-${i}`), {
+    nome: `Sem notas ${i}`, legacyIdentificationDeferred: true,
+  });
   await batch.commit();
   expect((await semesters.get()).size).toBe(20);
 
@@ -620,7 +737,8 @@ test("abre o período mais recente sem reordenar o seletor nem desfazer uma sele
   await expect(select).toHaveValue("recent");
   await expect(subject).toHaveValue("Matéria recente");
   await expect(ac1).toHaveValue("9");
-  const names = [recent, middle, older, "Semestre atual"].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  const names = [recent, middle, older, "Semestre atual"].sort((a, b) => a.localeCompare(b, "pt-BR"))
+    .map(name => name === "Semestre atual" ? "⚠ Semestre não identificado" : name);
   await expect(select.locator("option")).toHaveText(["Selecione o semestre", ...names, "➕ Adicionar semestre"]);
 
   await select.selectOption("older");
@@ -694,7 +812,9 @@ test("duas abas criam apenas um primeiro semestre e recargas reutilizam o ID", a
   const credentials = uniqueCredentials("primeiro-concorrente");
   const user = await createUser(credentials);
   cleanupUids.push(user.uid);
-  const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
+  const profile = db.collection("usuarios").doc(user.uid);
+  await profile.update({ semestreUnicoId: "semestre-unico" });
+  const semesters = profile.collection("semestres");
   const queued = [];
   let requests = 0;
   await context.route("**/createSemester", async route => {
@@ -712,6 +832,7 @@ test("duas abas criam apenas um primeiro semestre e recargas reutilizam o ID", a
   await expect(peerSelect).toBeEnabled();
   const id = await select.inputValue();
   await expect(peerSelect).toHaveValue(id);
+  await expect(page.locator("#legacySemesterDialog")).toBeHidden();
   await Promise.all([page.reload(), peer.reload()]);
   await expect(select).toHaveValue(id);
   await expect(peerSelect).toHaveValue(id);
@@ -783,7 +904,9 @@ test("aceita o 20º semestre e recusa o 21º pela interface e pela Function", as
   cleanupUids.push(user.uid);
   const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
   const batch = db.batch();
-  for (let i = 1; i <= 18; i++) batch.set(semesters.doc("legado-" + i), { nome: "Legado " + i });
+  for (let i = 1; i <= 18; i++) batch.set(semesters.doc("legado-" + i), {
+    nome: "Legado " + i, legacyIdentificationDeferred: true,
+  });
   await batch.commit();
 
   await login(page, credentials.email, credentials.password);
@@ -981,6 +1104,7 @@ test.describe("calculadora em celular", () => {
     const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
     await semesters.doc("periodo-longo").set({
       nome: "Semestre legado com descrição acadêmica longa para conferir o seletor em uma tela estreita",
+      legacyIdentificationDeferred: true,
     });
     await semesters.doc("periodo-longo").collection("materias").doc("materia1").set({ nome: "Cálculo", ac1: 8 });
 
@@ -1049,7 +1173,7 @@ test("salva, recarrega e edita doze matérias na ordem dos IDs e restaura o limi
   await seedLegacySemester(user.uid);
   const semesters = db.collection("usuarios").doc(user.uid).collection("semestres");
   const subjects = semesters.doc("semestre-unico").collection("materias");
-  await semesters.doc("outro-periodo").set({ nome: "Outro período" });
+  await semesters.doc("outro-periodo").set({ nome: "Outro período", legacyIdentificationDeferred: true });
   await semesters.doc("outro-periodo").collection("materias").doc("materia1").set({ nome: "Outra disciplina" });
 
   await login(page, credentials.email, credentials.password);

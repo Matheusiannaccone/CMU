@@ -46,6 +46,8 @@ Em **Administrador → Exibição de dados → Definições personalizadas**, ca
 
 Para a Etapa 6, priorize `feature`, `limit_type`, `save_result` e `save_failure_reason` para o funil e a qualidade. Registre `creation_mode`, `semester_count_band`, `load_source`, `mode` e `subject_count_band` conforme o relatório precisar. Reutilize `result`, `navigation_area` e `duration_ms` se já existirem. O valor `12` da faixa deve ser conferido no DebugView e no relatório. [Dimensões com escopo de evento](https://support.google.com/analytics/answer/14239696).
 
+Para a Etapa 6.1, confira os cinco eventos no DebugView de Development e registre `migration_source` como dimensão de evento se precisar comparar as origens da identificação. Consulte o [roteiro da Etapa 6.1](CMU-Etapa-6.1-Validacao.md).
+
 ## Referências
 
 - [Controles de privacidade da tag](https://developers.google.com/tag-platform/security/guides/privacy) e [parâmetros da tag](https://developers.google.com/analytics/devguides/collection/ga4/reference/config).

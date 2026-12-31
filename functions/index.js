@@ -6,6 +6,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { FieldValue } = require("firebase-admin/firestore");
 const admin = require("firebase-admin");
 const { saveSemesterGrades } = require("./semesterGrades");
+const { migrateLegacySemester } = require("./legacySemester");
 const {
   assertAccountWritable, deletionTimeout, handleDeleteAccount, removeAccountData, syncCanonicalEmail,
 } = require("./accountLifecycle");
@@ -44,6 +45,11 @@ function currentSemesterPeriod() {
   const month = Number(parts.find(part => part.type === "month").value);
   return `${year}/${month <= 6 ? 1 : 2}`;
 }
+
+exports.migrateLegacySemester = onCall(
+  { region: "southamerica-east1" },
+  request => migrateLegacySemester(db, request, currentSemesterPeriod(), normalizeSemesterPeriod, SEMESTER_LOOKBACK_YEARS)
+);
 
 exports.createSemester = onCall(
   { region: "southamerica-east1" },

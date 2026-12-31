@@ -109,3 +109,30 @@ test("an unverified legacy semester never counts and can be resolved by loading 
   assert.equal(global.elements.globalAverageStatus.hidden, true);
   assert.equal(reads, 2);
 });
+
+test("undated semesters never count and identification uses only the confirmed average", async () => {
+  let reads = 0;
+  const global = createGlobal(async () => {
+    reads++;
+    return docs({ legacy: { mediaGeral: 7, completo: true }, prior: { mediaGeral: 8, completo: true } });
+  });
+  const user = { uid: "account" };
+  const legacy = { id: "legacy", nome: "Semestre atual" };
+  const list = [legacy, { id: "prior", nome: "2020/1" }];
+  global.switchUser(user);
+  global.setGlobalSemesters(user.uid, list);
+  await settle();
+  assert.equal(global.elements.mediaGlobal.textContent, "8.00");
+  global.mode.value = "include-current";
+  global.handlers.change();
+  assert.equal(global.elements.mediaGlobal.textContent, "8.00");
+  global.handlers.recalcularMedias({ detail: { user, id: "legacy", average: { mediaGeral: 0, completo: false } } });
+  assert.equal(global.elements.mediaGlobal.textContent, "8.00");
+  legacy.nome = summary.currentSemesterPeriod();
+  global.setGlobalSemesters(user.uid, list);
+  assert.equal(global.elements.mediaGlobal.textContent, "4.00");
+  global.mode.value = "complete";
+  global.handlers.change();
+  assert.equal(global.elements.mediaGlobal.textContent, "8.00");
+  assert.equal(reads, 1);
+});

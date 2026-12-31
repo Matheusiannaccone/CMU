@@ -54,6 +54,80 @@ async function navigation(page, analytics, selector, area, destination) {
   await analytics.wait("page_view", count + 1);
 }
 
+test("Etapa 6.1 — mede os três caminhos de identificação e respeita a privacidade", async ({ page, analytics: a }) => {
+  expect(Object.keys(schema)).toHaveLength(44);
+  const user = await auth.createUser({ ...a.credentials, emailVerified: true });
+  await a.snapshotAccount();
+  const profile = db.collection("usuarios").doc(user.uid);
+  await profile.set({ nome: "Teste", sobrenome: "Migração", nascimento: "2000-01-01", curso: "eng_civil" });
+  const semesters = profile.collection("semestres");
+  for (const id of ["a", "b", "c", "d"]) {
+    await semesters.doc(id).set({ nome: "Histórico" });
+    await semesters.doc(id).collection("materias").doc("preservada").set({ nome: "CMU_PRIVATE_SUBJECT_CANARY", ac1: 0 });
+  }
+  await loginSuccessfully(page, a);
+  const dialog = page.locator("#legacySemesterDialog");
+  const period = page.locator("#legacyPeriod");
+  const confirm = page.locator("#confirmLegacyPeriod");
+  const count = name => a.sdkEvents.filter(event => event.name === `legacy_semester_${name}`).length;
+  const awaitCount = (name, expected) => expect.poll(() => count(name)).toBe(expected);
+  const selectPeriod = async () => {
+    const option = period.locator("option:not([disabled])").nth(1);
+    await period.selectOption(await option.getAttribute("value"));
+  };
+  const identified = source => expect.poll(() => a.sdkEvents.filter(e => e.name === "legacy_semester_identified"
+    && e.payload.migration_source === source)).toHaveLength(1);
+  await expect(dialog).toBeVisible();
+  await awaitCount("prompt_view", 1);
+  await selectPeriod();
+  await confirm.click();
+  await identified("initial_prompt");
+  await awaitCount("prompt_view", 2);
+  await page.locator("#askLegacyDefer").click();
+  await awaitCount("warning_view", 1);
+  expect(count("deferred")).toBe(0);
+  await page.locator("#returnLegacyIdentify").click();
+  await selectPeriod();
+  await confirm.click();
+  await identified("warning_return");
+  await awaitCount("prompt_view", 3);
+  await page.locator("#askLegacyDefer").click();
+  await page.locator("#confirmLegacyDefer").click();
+  await awaitCount("deferred", 1);
+  await awaitCount("prompt_view", 4);
+  await page.locator("#askLegacyDefer").click();
+  await page.locator("#confirmLegacyDefer").click();
+  await awaitCount("deferred", 2);
+  await page.locator("#semestreSelect").selectOption("c");
+  await page.locator("#nameLegacySemester").click();
+  await selectPeriod();
+  await page.route("**/migrateLegacySemester", route => route.fulfill({
+    status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+    json: { error: { status: "UNAVAILABLE", message: "Falha simulada" } }
+  }), { times: 1 });
+  await confirm.click();
+  await expect(page.locator("#legacySemesterError")).toBeVisible();
+  await awaitCount("identify_attempt", 3);
+  expect(count("identified")).toBe(2);
+  await confirm.click();
+  await identified("semester_selector");
+  await awaitCount("identify_attempt", 4);
+  await expect(dialog).toBeHidden();
+
+  await page.evaluate(() => localStorage.setItem("cmu_analytics_opt_out", "true"));
+  await page.reload();
+  await expect(page.locator("#semestreSelect")).toBeEnabled();
+  await page.locator("#semestreSelect").selectOption("d");
+  await page.locator("#nameLegacySemester").click();
+  await selectPeriod();
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(count("prompt_view")).toBe(5);
+  expect(count("warning_view")).toBe(3);
+  expect(count("identify_attempt")).toBe(4);
+  expect(count("identified")).toBe(3);
+});
+
 test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, context, analytics: a }) => {
   console.log("Jornada 1: aquisição, calculadora e navegação");
   page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
@@ -254,7 +328,7 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
   await page.locator("[data-analytics-toggle]").click();
   await a.wait("page_view", beforeReactivation + 1);
   const stage6 = ["account_feature_blocked", "academic_limit_reached", "semester_created", "global_average_mode_changed", "save_grades_failure"];
-  expect(Object.keys(schema).filter(name => !stage6.includes(name) && !a.sdkEvents.some(e => e.name === name)),
+  expect(Object.keys(schema).filter(name => !stage6.includes(name) && !name.startsWith("legacy_semester_") && !a.sdkEvents.some(e => e.name === name)),
     "Catálogo anterior observado na jornada 1").toEqual([]);
   expect(a.events.some(e => Number(e._et) > 0), "Engajamento nativo transmitido").toBeTruthy();
 });
@@ -418,7 +492,9 @@ test("Etapa 6 — interesse, limites, semestres, modalidades e salvamentos confi
   const account = await auth.getUserByEmail(a.credentials.email);
   const semesters = db.collection("usuarios").doc(account.uid).collection("semestres");
   const batch = db.batch();
-  for (let i = 0; i < 18; i++) batch.set(semesters.doc(`legacy-${i}`), { nome: `Legado ${i}` });
+  for (let i = 0; i < 18; i++) batch.set(semesters.doc(`legacy-${i}`), {
+    nome: `Legado ${i}`, legacyIdentificationDeferred: true,
+  });
   await batch.commit();
   await a.goto("/index.html");
   await expect(select).toHaveValue(first);

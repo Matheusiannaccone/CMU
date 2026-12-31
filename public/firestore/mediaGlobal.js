@@ -91,7 +91,7 @@ async function loadAverages(state) {
     const snapshot = await getDocsFromServer(collection(db, "usuarios", uid, "medias"));
     if (!isActive(state)) return;
     for (const doc of snapshot.docs) {
-      if (state.saved.has(doc.id) || !state.semesters.has(doc.id)) continue;
+      if (state.saved.has(doc.id) || !normalizeSemesterPeriod(state.semesters.get(doc.id))) continue;
       const data = doc.data();
       if (!isValidGrade(data.mediaGeral)) continue;
 
@@ -152,7 +152,7 @@ function render(state) {
   const matches = [...names].filter(([, name]) => normalizeSemesterPeriod(name) === state.period);
   const includeCurrent = mode.value === "include-current";
   const currentId = includeCurrent && matches.length === 1 ? matches[0][0] : null;
-  const averages = [...state.averages].filter(([id]) => names.has(id));
+  const averages = [...state.averages].filter(([id]) => normalizeSemesterPeriod(names.get(id)));
   result.textContent = globalAverage(averages, currentId);
 
   let message = "";

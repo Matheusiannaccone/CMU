@@ -15,6 +15,7 @@ const salvarBtn = document.getElementById("salvarNotasBtn");
 const formControls = ["adicionarMateriaBtn", "removerMateriaBtn", "calcularAFBtn"]
   .map(id => document.getElementById(id));
 const createSemester = httpsCallable(functions, "createSemester");
+const migrateLegacy = httpsCallable(functions, "migrateLegacySemester");
 
 let loadVersion = 0;
 let activeSemester = null;
@@ -53,10 +54,19 @@ export async function getSemesters(uid) {
   const ref = collection(db, "usuarios", uid, "semestres");
   const snap = await getDocsFromServer(ref);
 
-  return snap.docs.map(doc => ({
-    id: doc.id,
-    nome: doc.data().nome ?? "Semestre sem nome"
-  })).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  return snap.docs.map(doc => {
+    const data = doc.data();
+    return {
+      id: doc.id,
+      nome: typeof data.nome === "string" ? data.nome : "Semestre sem nome",
+      createdAt: typeof data.createdAt?.toDate === "function" ? data.createdAt.toDate() : undefined,
+      deferred: data.legacyIdentificationDeferred === true
+    };
+  }).sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
+export async function migrateLegacySemester(data) {
+  return (await migrateLegacy(data)).data;
 }
 
 export async function addSemester(nome) {

@@ -126,7 +126,11 @@ const eventParameters = {
   subject_add: {},
   subject_remove: {},
   as_calculation_used: {},
-  af_config_load_failure: {}
+  af_config_load_failure: {},
+  legacy_semester_prompt_view: {},
+  legacy_semester_warning_view: {},
+  legacy_semester_deferred: {},
+  legacy_semester_identify_attempt: {}
 };
 
 const networkOperations = ["login", "signup", "load_semester", "save_semester", "update_profile"];
@@ -166,6 +170,7 @@ const featureEventParameters = {
     semester_count_band: value => value === undefined || ["one", "multiple"].includes(value)
   },
   global_average_mode_changed: { mode: ["complete_only", "include_current"] },
+  legacy_semester_identified: { migration_source: ["initial_prompt", "warning_return", "semester_selector"] },
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   calculate_af: { minimum_mode: ["default", "custom"] },
   theme_change: {

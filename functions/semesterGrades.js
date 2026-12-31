@@ -121,4 +121,4 @@ async function saveSemesterGrades(db, request) {
   });
 }
 
-module.exports = { saveSemesterGrades, calculateSemesterAverage };
+module.exports = { saveSemesterGrades, calculateSemesterAverage, validDocumentId };

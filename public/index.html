@@ -70,6 +70,10 @@
             <option value="" disabled selected>Selecione o semestre</option>
           </select>
           <p id="semesterAccessMsg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="legacySemesterNotice" hidden>
+            <span aria-hidden="true">⚠</span> Identifique este semestre para incluí-lo na média global.
+            <button type="button" id="nameLegacySemester">Nomear o semestre</button>
+          </p>
           <button type="button" id="retrySemestersBtn" hidden>Tentar carregar semestres novamente</button>
 
           <div id="materiasContainer">
@@ -96,6 +100,30 @@
           <button type="button" id="calcularAFBtn">Calcular AF</button>
           <p id="msg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
+
+        <dialog id="legacySemesterDialog" aria-labelledby="legacySemesterTitle">
+          <h2 id="legacySemesterTitle">Seu histórico acadêmico evoluiu!</h2>
+          <section id="legacyIdentifyPanel">
+            <p>Agora você pode salvar até 20 semestres gratuitamente e acompanhar sua média global.</p>
+            <p>Identificamos que você já possui notas salvas. Para manter seu histórico organizado, informe a qual semestre essas notas pertencem.</p>
+            <label for="legacyPeriod">Período acadêmico das notas existentes</label>
+            <select id="legacyPeriod"></select>
+            <p>Todas as suas matérias e notas serão preservadas.</p>
+            <div class="legacy-actions">
+              <button type="button" id="confirmLegacyPeriod">Confirmar semestre</button>
+              <button type="button" id="askLegacyDefer">Decidir depois</button>
+            </div>
+          </section>
+          <section id="legacyWarningPanel" hidden>
+            <p>Enquanto seu semestre não for devidamente identificado, ele não será considerado no cálculo da sua média global.</p>
+            <p>Suas matérias e notas continuarão salvas normalmente, e você poderá identificar o semestre posteriormente.</p>
+            <div class="legacy-actions">
+              <button type="button" id="returnLegacyIdentify">Nomear o semestre</button>
+              <button type="button" id="confirmLegacyDefer">Estou ciente disso</button>
+            </div>
+          </section>
+          <p id="legacySemesterError" role="alert" hidden></p>
+        </dialog>
 
         <div class="medias-container">
           <div class="media-box">

@@ -16,6 +16,7 @@ import { trackEvent } from "../firebase/analytics.js";
 import { ANONYMOUS_SUBJECT_LIMIT, AUTHENTICATED_SUBJECT_LIMIT } from "./config.js";
 import { initialSemester, normalizeSemesterPeriod } from "./academicSummary.js";
 import { setGlobalSemesters, startGlobalAverage } from "../firestore/mediaGlobal.js";
+import { closeLegacyDialog, openLegacyDialog } from "./legacySemesterDialog.js";
 
 let msgTimeout = null;
 let activeMsgEl = null;
@@ -36,6 +37,7 @@ const semestreSelect = document.getElementById("semestreSelect");
 const semesterAccessMsg = document.getElementById("semesterAccessMsg");
 const globalAverageAccessMsg = document.getElementById("globalAverageAccessMsg");
 const retrySemestersBtn = document.getElementById("retrySemestersBtn");
+const legacyNotice = document.getElementById("legacySemesterNotice");
 
 
 if (adicionarMateriaBtn) {
@@ -75,6 +77,7 @@ let sessionUid = null;
 let authReady = false;
 
 onAuthStateChanged(auth, async (user) => {
+  closeLegacyDialog();
   authReady = true;
   startGlobalAverage(user, () => {
     if (!auth.currentUser) void trackEvent("account_feature_blocked", { feature: "global_average" });
@@ -122,7 +125,10 @@ async function loadUserSemesters(session, uid) {
     semesters = list;
     semestreSelect.disabled = false;
     await selectSemester(uid, existing.id, { preserveDraft: true, loadSource: "initial" });
-    if (isCurrentSession(session, uid)) setGlobalSemesters(uid, semesters);
+    if (isCurrentSession(session, uid)) {
+      setGlobalSemesters(uid, semesters);
+      offerLegacyIdentification();
+    }
     return;
   }
 
@@ -139,7 +145,10 @@ async function loadUserSemesters(session, uid) {
     await selectSemester(uid, first.id, {
       preserveDraft: true, knownEmpty: first.created, loadSource: first.created ? "after_create" : "initial"
     });
-    if (isCurrentSession(session, uid)) semestreSelect.disabled = false;
+    if (isCurrentSession(session, uid)) {
+      semestreSelect.disabled = false;
+      offerLegacyIdentification();
+    }
   } catch (error) {
     if (!isCurrentSession(session, uid)) return;
     if (error.code === "functions/not-found") {
@@ -340,11 +349,14 @@ function mostrarMensagem(texto, erro = false, target = msgEl) {
 
 function renderSemesters() {
   semestreSelect.replaceChildren(new Option("Selecione o semestre", ""));
+  const selected = semesters.find(semester => semester.id === selectedSemesterId);
+  legacyNotice.hidden = !selected || Boolean(normalizeSemesterPeriod(selected.nome));
   if (!auth.currentUser) return;
   semestreSelect.options[0].disabled = true;
 
   for (const semester of semesters) {
-    semestreSelect.add(new Option(semester.nome, semester.id));
+    const label = normalizeSemesterPeriod(semester.nome) ? semester.nome : "⚠ Semestre não identificado";
+    semestreSelect.add(new Option(label, semester.id));
   }
 
   const atLimit = semesters.length >= MAX_SEMESTERS;
@@ -355,6 +367,36 @@ function renderSemesters() {
   semestreSelect.add(addOption);
   semestreSelect.value = selectedSemesterId;
 }
+
+function offerLegacyIdentification() {
+  const semester = semesters.find(item => !item.deferred && !normalizeSemesterPeriod(item.nome));
+  if (semester) identifyLegacySemester(semester, "initial_prompt");
+}
+
+function identifyLegacySemester(semester, source) {
+  const user = auth.currentUser;
+  const session = sessionVersion;
+  if (!user || !semester || normalizeSemesterPeriod(semester.nome)) return;
+  openLegacyDialog(semester, semesters, source, data => {
+    if (!isCurrentSession(session, user.uid)) return;
+    if (data.deferred) semester.deferred = true;
+    else {
+      semester.nome = data.nome;
+      semesters.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+      document.dispatchEvent(new CustomEvent("recalcularMedias", {
+        detail: { user, id: semester.id, average: data.average }
+      }));
+      setGlobalSemesters(user.uid, semesters);
+    }
+    renderSemesters();
+    document.getElementById(legacyNotice.hidden ? "semestreSelect" : "nameLegacySemester").focus();
+    if (source === "initial_prompt") offerLegacyIdentification();
+  });
+}
+
+document.getElementById("nameLegacySemester").addEventListener("click", () => {
+  identifyLegacySemester(semesters.find(item => item.id === selectedSemesterId), "semester_selector");
+});
 
 function interceptGuestSemesterInteraction(event, showMessage = true) {
   if (!authReady || auth.currentUser) return;
