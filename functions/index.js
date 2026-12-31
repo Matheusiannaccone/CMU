@@ -15,14 +15,19 @@ const {
 admin.initializeApp();
 const db = admin.firestore();
 
+const isFunctionsEmulator = process.env.FUNCTIONS_EMULATOR === "true";
+const academicCallableOptions = {
+  region: "southamerica-east1",
+  enforceAppCheck: !isFunctionsEmulator && process.env.CMU_APP_CHECK_ACADEMICO === "true",
+};
+
 exports.saveSemesterGrades = onCall(
-  { region: "southamerica-east1" },
+  academicCallableOptions,
   request => saveSemesterGrades(db, request)
 );
 
 
 const RECAPTCHA_SECRET = defineSecret("RECAPTCHA_SECRET");
-const isFunctionsEmulator = process.env.FUNCTIONS_EMULATOR === "true";
 
 // Centraliza a criação e serializa as alterações de quantidade por usuário.
 const MAX_SEMESTERS = 20;
@@ -47,12 +52,12 @@ function currentSemesterPeriod() {
 }
 
 exports.migrateLegacySemester = onCall(
-  { region: "southamerica-east1" },
+  academicCallableOptions,
   request => migrateLegacySemester(db, request, currentSemesterPeriod(), normalizeSemesterPeriod, SEMESTER_LOOKBACK_YEARS)
 );
 
 exports.createSemester = onCall(
-  { region: "southamerica-east1" },
+  academicCallableOptions,
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Usuário não autenticado");
@@ -158,7 +163,10 @@ exports.verifyRecaptcha = onCall(
   }
 });
 
-exports.syncEmail = onCall({ region: "southamerica-east1" }, async request => {
+exports.syncEmail = onCall({
+  region: "southamerica-east1",
+  enforceAppCheck: !isFunctionsEmulator && process.env.CMU_APP_CHECK_PERFIL === "true",
+}, async request => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Usuário não autenticado.");
   const data = request.data ?? {};
   if (typeof data !== "object" || Array.isArray(data)

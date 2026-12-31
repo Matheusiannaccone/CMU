@@ -88,7 +88,7 @@ function loadFunctions(overrides = {}) {
     "./legacySemester": require("../legacySemester"),
     "./accountLifecycle": require("../accountLifecycle"),
     "firebase-functions/v2/https": {
-      onCall: (_options, handler) => handler,
+      onCall: (options, handler) => Object.assign(handler, { options }),
       onRequest: (_options, handler) => handler,
       HttpsError,
     },
@@ -121,7 +121,7 @@ function loadFunctions(overrides = {}) {
     console: { log() {}, warn() {}, error() {} },
     exports: {},
     fetch: async () => ({ json: async () => ({ success: true, action: "test", score: 1 }) }),
-    process: { env: {} },
+    process: { env: overrides.env ?? {} },
     require(name) {
       assert.ok(modules[name], `unexpected module: ${name}`);
       return modules[name];
@@ -131,6 +131,26 @@ function loadFunctions(overrides = {}) {
   vm.runInNewContext(source, context);
   return { handlers: context.exports, calls, state };
 }
+
+test("App Check usa opções nativas independentes e dispensa tokens no emulador", () => {
+  const { handlers } = loadFunctions();
+  const { handlers: academic } = loadFunctions({ env: { CMU_APP_CHECK_ACADEMICO: "true" } });
+  const { handlers: profile } = loadFunctions({ env: { CMU_APP_CHECK_PERFIL: "true" } });
+  const { handlers: emulated } = loadFunctions({ env: {
+    FUNCTIONS_EMULATOR: "true", CMU_APP_CHECK_ACADEMICO: "true", CMU_APP_CHECK_PERFIL: "true",
+  } });
+  for (const name of ["saveSemesterGrades", "migrateLegacySemester", "createSemester"]) {
+    assert.equal(handlers[name].options.enforceAppCheck, false);
+    assert.equal(academic[name].options.enforceAppCheck, true);
+    assert.equal(profile[name].options.enforceAppCheck, false);
+    assert.equal(emulated[name].options.enforceAppCheck, false);
+  }
+  assert.equal(handlers.syncEmail.options.enforceAppCheck, false);
+  assert.equal(academic.syncEmail.options.enforceAppCheck, false);
+  assert.equal(profile.syncEmail.options.enforceAppCheck, true);
+  assert.equal(emulated.syncEmail.options.enforceAppCheck, false);
+  assert.equal(handlers.verifyRecaptcha.options.enforceAppCheck, undefined);
+});
 
 for (const [now, current, previous, future] of [
   ["2027-07-01T02:59:59Z", "2027/1", "2026/2", "2027/2"],
