@@ -31,3 +31,35 @@ As callables acadêmicas `createSemester`, `saveSemesterGrades` e `migrateLegacy
 4. Para recuar, volte a opção do Firestore ao estado de monitoramento ou devolva a variável da callable afetada a `false` e reaplique sua configuração em uma publicação autorizada.
 
 `verifyRecaptcha` segue o plano de transição do Auth. `deleteAccount` continua protegido por reautenticação, revogação e recência. Os gatilhos recebem eventos internos. A atestação pode rejeitar parte do tráfego automatizado sem adicionar operações Firestore ao caminho normal. Solicitações feitas por clientes atestados ainda exigem monitoramento de volume. [Configuração das callables](https://firebase.google.com/docs/app-check/cloud-functions) · [Métricas das callables](https://firebase.google.com/docs/app-check/monitor-functions-metrics) · [Enforcement por produto](https://firebase.google.com/docs/app-check/enable-enforcement) · [Parâmetros de configuração](https://firebase.google.com/docs/functions/config-env)
+
+## 5.4 — Limites operacionais, monitoramento e faturamento
+
+### Como dimensionar as Functions
+
+Reúna uma linha de base por operação e por geração antes de definir números. Use a taxa de pico de requisições, latência p95 e p99, contagem de instâncias, concorrência observada e erros `429` e `5xx`. Registre separadamente tráfego normal, rajadas de cadastro e o encerramento de contas. Os testes funcionais no emulador validam comportamento e concorrência lógica em dados sintéticos. O dimensionamento depende de métricas do ambiente publicado e de medições autorizadas em homologação.
+
+| Controle | Critério para configurar |
+| --- | --- |
+| Instâncias máximas | Na 2ª geração, estime a demanda simultânea multiplicando a taxa de pico sustentável pela duração em segundos. Divida pela concorrência por instância que a operação sustenta no p95 e valide com margem para rajadas, inicialização e retries. O limite final também depende da capacidade que o serviço de destino pode absorver. Na 1ª geração, dimensione pelos eventos ativos com uma execução por instância. Acompanhe fila, latência e rejeições depois de qualquer alteração. |
+| Concorrência | Avalie CPU e memória por instância, contenda nas transações e latência antes de aumentar a concorrência na 2ª geração. Trate chamadas de Auth, Firestore e Google como dependências independentes. |
+| Timeout | Use o tempo medido por operação com margem para o pior caso aceito. Preserve os 120 segundos de exclusão e a validade da trava associada até medir a limpeza de uma conta sintética cheia, uma falha intermediária e a retomada. Considere os gatilhos de exclusão e seus retries ao avaliar qualquer ajuste. |
+
+Os testes locais ainda não sustentam um teto de escala numérico para o tráfego real do CMU. Reduzir a capacidade de limpeza cedo demais pode prolongar o bloqueio de contas em exclusão. Escalonamento limita simultaneidade e pode provocar fila e rejeições sob carga. [Escalonamento e runtime](https://firebase.google.com/docs/functions/manage-functions) · [Retries e idempotência](https://firebase.google.com/docs/functions/retries)
+
+### O que acompanhar no console
+
+| Onde | Sinal e ação |
+| --- | --- |
+| Cloud Monitoring e Cloud Logging | Monte um painel por projeto e serviço com volume, p95/p99, `401`/`403`, `429`, `5xx`, instâncias e duração das Functions. Observe o resultado da verificação de App Check por callable. Use filtros separados para gatilhos de exclusão e alertas para falha persistente, retries anormais ou aumento sustentado de duração. Confira o rótulo do recurso selecionado conforme a geração. |
+| Firestore Usage e Identity Platform | Compare leituras, gravações e exclusões do Firestore com as invocações das Functions. Compare criação de contas e avaliações reCAPTCHA com perfis concluídos. Investigue aumento sustentado acima do pico normal e da projeção da franquia. Volume alto de leituras sem aumento de gravações é um sinal para investigar consultas repetidas ou salvamentos iguais. |
+| Cloud Billing | Configure orçamento de alertas por projeto no valor mensal aceito e defina canais e responsáveis que consigam agir. Use notificações por gasto real e previsto. Inclua detecção mais rápida pelo painel de uso, já que os dados de faturamento podem chegar com atraso. Separe projetos de desenvolvimento e produção para identificar a origem do consumo. |
+
+Para verificar os alertas, use séries e notificações de teste ou operações de baixo volume com contas sintéticas em homologação. Em incidentes, identifique projeto, serviço, operação e código de retorno antes de ajustar configuração. Para investigar exclusão pendente, use somente acesso administrativo autorizado e confira a etapa do marcador e os eventos correspondentes. Retome pelo fluxo existente após resolver a falha observada. A remoção isolada do marcador pode perder a informação usada para bloquear escritas e retomar a limpeza. Consulte métricas agregadas e códigos técnicos sem registrar e-mails, notas, tokens ou IDs pessoais em alertas.
+
+### Como conter gastos
+
+- **Alertas de orçamento** notificam e permitem intervenção. O processamento de requisições segue até uma ação operacional ou um controle de serviço entrar em vigor.
+- **Limites operacionais e cotas** restringem capacidade ou frequência técnica. As cotas podem afetar todo o projeto, e um limite de instâncias permite consumo contínuo dentro da capacidade disponível.
+- **Spend cap** é um controle separado, em Preview, para serviços elegíveis, como as Functions cujo custo é cobrado pelo Cloud Run subjacente. Confirme a cobertura das gerações e SKUs antes de contar com ele. A aplicação pode atrasar e pausar operações durante o mês, inclusive a limpeza de contas. Firestore e Auth têm cobrança fora do escopo desse cap. Avalie o impacto da pausa e um procedimento de retomada antes de habilitar a configuração.
+
+Se um ajuste causar indisponibilidade, reverta apenas o limite alterado para o último valor validado e confira a recuperação das latências, filas e exclusões. Ajustes de painéis e alertas podem ser removidos individualmente no console após confirmar o restabelecimento da cobertura operacional. [Cloud Monitoring e preços](https://cloud.google.com/products/observability/pricing) · [Alertas de orçamento](https://firebase.google.com/docs/projects/billing/budget-alerts) · [Spend caps do Firebase](https://firebase.google.com/docs/projects/billing/spend-caps)
