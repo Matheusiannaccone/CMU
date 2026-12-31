@@ -5,7 +5,7 @@ import { functions } from "../firebase/functions.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { verifyRecaptchaAttempt } from "./recaptcha.js";
+import { nativeRecaptchaErrorMessage, verifyRecaptchaAttempt } from "./recaptcha.js";
 import { trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { completeProfile } from "./accountProfile.js";
 
@@ -195,7 +195,8 @@ cadastroForm.addEventListener("submit", async (event) => {
       void trackEvent("sign_up_failure", { failure_stage: failureStage });
       trackOperationFailure("signup", error);
     }
-    msg.textContent = error.message;
+    const securityMessage = failureStage === "account_creation" ? nativeRecaptchaErrorMessage(error, "signup") : undefined;
+    msg.textContent = securityMessage ?? error.message;
     msg.dataset.state = "error";
   } finally {
     if (recoveryUser && !registrationCompleted) await showRecovery(recoveryUser);

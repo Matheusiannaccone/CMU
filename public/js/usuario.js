@@ -16,6 +16,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { pendingLogout } from "./script.js";
+import { nativeRecaptchaErrorMessage } from "./recaptcha.js";
 
 const usuarioNomeInfo = document.getElementById("usuarioNomeInfo");
 const nomeUsuario = document.getElementById("nomeUsuario");
@@ -292,7 +293,7 @@ confirmarReauthBtn?.addEventListener("click", async () => {
     } else if (err.code === "auth/email-already-in-use") {
       alert("Este email já está em uso");
     } else {
-      alert("Não foi possível concluir a operação. Tente novamente.");
+      alert(nativeRecaptchaErrorMessage(err) ?? "Não foi possível concluir a operação. Tente novamente.");
     }
   } finally {
     confirmarReauthBtn.disabled = false;

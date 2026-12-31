@@ -3,7 +3,7 @@ import { auth } from "../firebase/auth.js";
 import { functions } from "../firebase/functions.js";
 import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { verifyRecaptchaAttempt } from "./recaptcha.js";
+import { nativeRecaptchaErrorMessage, verifyRecaptchaAttempt } from "./recaptcha.js";
 import { operationDuration, trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { completionPage, syncEmail } from "./accountProfile.js";
 
@@ -57,7 +57,8 @@ loginForm.addEventListener("submit", async (event) => {
       void trackEvent("login_failure", { duration_ms: operationDuration(startedAt) });
       trackOperationFailure("login", error);
     }
-    message.textContent = error.message;
+    const securityMessage = authenticating ? nativeRecaptchaErrorMessage(error, "login") : undefined;
+    message.textContent = securityMessage ?? error.message;
     message.dataset.state = "error";
   } finally {
     loginBtn.disabled = false;

@@ -296,6 +296,9 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
     await a.one("recaptcha_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type });
     await context.unroute("**/southamerica-east1/verifyRecaptcha");
   }
+  await a.fault("signInWithEmailAndPassword", "auth/invalid-recaptcha-token");
+  await a.one("recaptcha_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type: "rejected" });
+  await expect(page.locator("#message")).toContainText("Não foi possível concluir a verificação de segurança.");
   await loginSuccessfully(page, a);
   await a.goto("/rota-inexistente?email=CMU_PRIVATE_NAME_CANARY#segredo");
   const beforeNavigation = a.count("navigation_click");
