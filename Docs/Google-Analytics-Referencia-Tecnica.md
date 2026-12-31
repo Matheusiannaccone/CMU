@@ -35,7 +35,7 @@ A ausência de oposição habilita a coleta nos ambientes autorizados. `cmu_anal
 
 A desativação aciona `ga-disable-<ID>`, o controle do Firebase e a tentativa de remoção dos cookies próprios `_ga` e `_ga_<ID>` acessíveis no host. A preferência é reaplicada em outras páginas e sincronizada entre abas via `storage`. Ela não exclui dados históricos nem desfaz requisições já transmitidas.
 
-O aviso e o botão da política permitem consultar, desativar e reativar. Fechar o aviso usa a chave independente `cmu_analytics_notice_dismissed` e não significa consentimento. Falha de leitura do armazenamento bloqueia a coleta. Se a gravação falhar, a escolha vale na página e a interface informa a limitação.
+O botão da página Privacidade permite consultar, desativar e reativar. A chamada de abertura automática do aviso está comentada. Assim, a coleta padrão pode começar antes que o visitante encontre esse controle. Fechar o painel usa a chave independente `cmu_analytics_notice_dismissed`. Falha de leitura do armazenamento bloqueia a coleta. Se a gravação falhar, a escolha vale na página e a interface informa a limitação.
 
 ## 6. Contexto e identificação das páginas
 
@@ -76,6 +76,7 @@ O nome de campanha e os pares são convenções fixas deste módulo. Novas campa
 | `auth` | Links entre as páginas de login e cadastro | `login`, `signup` |
 | `main_menu` | Menu principal de Início, Sobre, Contato, Privacidade e Perfil | `home`, `about`, `contact`, `privacy` |
 | `footer` | Links institucionais das oito páginas, inclusive 404 | `about`, `contact`, `privacy` |
+| `calculator_help` | Link Como calculamos as médias, na calculadora | `about` |
 
 O destino é resolvido pelo caminho interno aprovado no momento do clique, inclusive quando o cabeçalho troca Cadastrar por Usuário. Os botões de formulário, troca de tema, saída, preferências, o link avulso da 404 e os links no conteúdo institucional ficam fora desse evento. A navegação segue seu comportamento padrão, inclusive com teclado. O envio é de melhor esforço: fechamento ou navegação imediata antes da inicialização da tag pode resultar em perda de um clique.
 
@@ -85,17 +86,19 @@ O destino é resolvido pelo caminho interno aprovado no momento do clique, inclu
 - `public/js/calcularAF.js`: retorna a classificação da meta após o cálculo e registra a falha na leitura. Reutiliza a única leitura existente para visitantes autenticados e usa diretamente a meta padrão para os demais. Cliques enquanto a tentativa está pendente são agrupados na mesma operação. Uma próxima tentativa deliberada pode registrar outra falha.
 - `public/js/theme.js`: os controles manuais enviam o tema ou o modo aplicado. Selecionar o tema atual não registra uma mudança. O carregamento de preferências em `themeBootstrap.js` não gera eventos.
 
-Os pesos, a comparação da média com AS e a fórmula da AF continuam os mesmos. A instrumentação de AS observa a substituição vantajosa na comparação existente. Ela não roda em recálculos automáticos de notas carregadas ou por remoção. A AF continua registrando a solicitação após a execução, inclusive se não houver dados suficientes para exibir um resultado em alguma matéria. Uma falha de leitura interrompe a execução, sem enviar o evento de conclusão. Os limites de oito matérias e de pelo menos uma matéria continuam em vigor e as tentativas bloqueadas não geram eventos de matéria.
+Os pesos, a comparação da média com AS e a fórmula da AF continuam os mesmos. A instrumentação de AS observa a substituição vantajosa na comparação existente. Ela não roda em recálculos automáticos de notas carregadas ou por remoção. A AF continua registrando a solicitação após a execução, inclusive se não houver dados suficientes para exibir um resultado em alguma matéria. Uma falha de leitura interrompe a execução, sem enviar o evento de conclusão. Os limites são de oito matérias para visitantes e 12 para autenticados. Uma tentativa bloqueada gera o resultado de limite e preserva a classificação de adição concluída em subject_add.
 
 ## 9. Cadastro, autenticação e saída
 
 `public/js/cadastro.js` e `public/js/login.js` instrumentam os formulários. O início ocorre uma vez por documento e uma nova carga exige nova digitação ou seleção. Formulários ignoram submissões simultâneas durante a operação e novas submissões após o sucesso antes do redirecionamento. `public/js/script.js` dispara os eventos de saída. Em `public/js/usuario.js`, a comparação usa a média já carregada e a última gravação confirmada, sem nova leitura. O redirecionamento do perfil aguarda a entrega do evento de saída ao SDK, sem depender da confirmação de rede. Em `public/firebase/analytics.js`, `auth_page_switch` usa as duas rotas fixas e não repete o evento ao recarregar ou restaurar uma página pelo histórico. Políticas que omitem o caminho do referenciador podem impedir a medição. O `navigation_click` do Módulo 01 continua sendo o clique na origem. O `auth_page_switch` mede a chegada.
 
+`sign_up` também representa a conclusão efetiva de um perfil recuperado. `update_profile` representa a confirmação do formulário, inclusive quando a interface detecta que o perfil já está atualizado. Trocar e-mail e excluir conta não geram eventos próprios de Analytics.
+
 ## 10. Salvamento e atualização de dados
 
-`public/firestore/salvarNotas.js` usa a consulta de limpeza para detectar se um semestre contém matérias. Se a coleção estiver vazia, uma transação lê `materia1`, o documento que todo salvamento válido grava. Somente a transação que o cria, junto com as demais matérias e a média geral quando presente, retorna `first_save`. Caso outro cliente o crie antes, o Firestore repete a transação. O segundo cliente passa a tratar a operação como atualização e consulta novamente as matérias para incluir nas exclusões os documentos obsoletos que acabaram de ser gravados.
+`public/firestore/salvarNotas.js` emite `save_grades` após confirmação de `saveSemesterGrades`. O backend devolve o tipo do salvamento e informa se houve mudança. Uma resposta perdida registra falha técnica. A primeira resposta confirmada após a repetição da mesma operação registra o sucesso uma vez. O identificador de requisição permanece no fluxo operacional de salvamento e fica fora do Analytics.
 
-Uma coleção não vazia segue pelo caminho de `update_existing`, inclusive se contiver apenas documentos antigos sem o ID `materia1`. Os lotes de atualização continuam gravando matérias e média e removendo documentos obsoletos em grupos de até 450 exclusões. Regravar os mesmos valores também é atualização. O evento só é emitido depois da confirmação da transação ou dos lotes, fora da função que o Firestore pode repetir. A garantia é por semestre para clientes que usam o fluxo atualizado. A confirmação no Firestore não garante entrega ao GA4. Nenhum identificador ou conteúdo do semestre entra no evento e a estrutura do banco permanece a mesma. [Transações do Firestore](https://firebase.google.com/docs/firestore/manage-data/transactions)
+`first_save` indica a primeira gravação de matérias em um semestre que estava vazio. `update_existing` inclui confirmações sem alterações, identificadas separadamente por `save_result=unchanged`. A faixa de matérias usa o conjunto confirmado pela Function. Legados com mais de 12 são recusados antes do envio e pertencem ao resultado de validação. `save_grades_unauthenticated` continua cobrindo o bloqueio anônimo. `save_grades_failure` cobre as demais falhas, com motivos controlados.
 
 ## 11. Conversão e retenção
 
@@ -106,7 +109,8 @@ Uma coleção não vazia segue pelo caminho de `update_existing`, inclusive se c
 | Primeiro salvamento após cadastro | Funil `sign_up → save_grades`, com `save_type = first_save` na segunda etapa. A taxa corresponde aos navegadores observados com a sequência completa. |
 | Intervalo até primeiro salvamento | Usar **Mostrar tempo decorrido** nesse funil. O GA4 calcula a média para quem alcançou a etapa final. O código não envia data de cadastro nem cria identificador para vincular as ações. [Exploração de funil do GA4](https://support.google.com/analytics/answer/9327974). |
 | Retorno em sete ou 30 dias | Usar coorte diária com primeiro contato como entrada para visitantes, ou `sign_up` para novos cadastrados, e atividade como retorno. Ler D7 e D30 como dias no fuso da propriedade, conforme a continuidade do identificador. [Exploração de coortes](https://support.google.com/analytics/answer/9670133). |
-| Retorno para editar | Observar atividade posterior e `save_grades` com `update_existing`, com critério de sessão diferente ou de dia posterior para separar retorno de atualização imediata. O evento prova uma gravação sobre dados já existentes, inclusive se os valores não mudaram. Uma visualização de Perfil prova apenas que a página abriu. |
+| Retorno para editar | Observar `save_grades` com `save_type=update_existing` e `save_result=changed` numa sessão ou dia posterior. A análise usa o navegador observado. |
+| Incentivos ao cadastro | Comparar funis fechados com `page_view` de Início, bloqueio anônimo por incentivo, `page_view` de Criar conta, `sign_up_start`, `sign_up`, primeiro salvamento e retorno. O bloco da nona matéria usa `academic_limit_reached` com `subjects_guest/blocked`. Os outros dois usam `account_feature_blocked`. Um navegador pode aparecer em mais de um incentivo. |
 
 ### Limites de identidade, consulta e prazo
 
@@ -129,8 +133,8 @@ O relógio é `performance.now()`. A duração é arredondada ao múltiplo de 10
 | Operação | Janela medida | Taxa de sucesso |
 | --- | --- | --- |
 | Login | Da submissão aceita até o retorno de Authentication. Inclui a espera anterior do reCAPTCHA para as tentativas que chegam à autenticação. | `login / login_attempt` para o funil completo, incluindo formulários interrompidos antes de autenticar. Para avaliar só autenticações com resultado, `login / (login + login_failure)`. Duração em ambos os resultados. |
-| Salvamento | Da validação local concluída até a confirmação da transação ou de todos os lotes do Firestore. | `save_grades / save_grades_attempt` mede o fluxo a partir do botão, inclusive tentativas anônimas. Para retirar esse bloqueio, usar `save_grades_attempt - save_grades_unauthenticated` como denominador. Duração apenas em salvamentos com sucesso. |
-| Carregamento | Da resolução do semestre único ou do início da leitura do semestre selecionado até a leitura, renderização e recálculo terem concluído ou a operação falhar. | `semester_load_performance[result=success] / semester_load_performance`. Um semestre existente sem matérias conta como consulta concluída. Uma resolução bem-sucedida que confirma não existir semestre fica fora da medição. |
+| Salvamento | Da validação local concluída até a resposta confirmada da Function. | Para tentativas autenticadas com resultado observado, comparar confirmações e `save_grades_failure`. Separar bloqueios, conflitos e falhas técnicas. Duração só nas confirmações. |
+| Carregamento | Do início da carga selecionada até leitura, renderização e recálculo concluídos, ou falha. | Comparar sucesso e falha por origem. Respostas obsoletas ficam fora da amostra. Abertura de um semestre novo vazio também é medida. |
 
 Comparar os eventos no mesmo período e fluxo. O GA4 pode perder tentativas ou resultados por bloqueio, oposição ou saída da página. O evento de desempenho de consulta existe para esta métrica operacional e não identifica o semestre nem comprova que o visitante visualizou notas.
 
@@ -163,9 +167,10 @@ Cada linha indica parâmetros específicos além do contexto comum da seção 6.
 | `logout_failure` | — | Rejeição da operação de saída. |
 | `save_grades_attempt` | — | Clique no botão de salvar. |
 | `save_grades_unauthenticated` | — | A mesma tentativa é bloqueada por ausência de autenticação. |
-| `save_grades` | `save_type: first_save\|update_existing`; `duration_ms` | Após confirmar as gravações e a limpeza aplicável. |
+| `save_grades` | `save_type: first_save\|update_existing`; `duration_ms`; `save_result: changed\|unchanged`; `subject_count_band: up_to_8\|9_to_11\|12` | Confirmação da Function. |
+| `save_grades_failure` | `save_failure_reason: no_semester\|validation\|conflict\|technical` | Tentativa autenticada sem confirmação. |
 | `profile_update_attempt` | — | Submissão do formulário de perfil com sessão ativa. |
-| `update_profile` | — | Após gravar o perfil. |
+| `update_profile` | — | Após confirmar o formulário de perfil, inclusive quando não há mudança a gravar. |
 | `minimum_grade_preference_changed` | — | Após gravar uma média mínima diferente da última conhecida no perfil. |
 | `page_view` | Contexto comum | Visualização inicial pela Google Tag; seção 2. |
 | `first_visit`, `session_start`, `user_engagement` | Parâmetros automáticos do GA4 | Primeira visita, sessão e engajamento; validar parâmetros na propriedade. |
@@ -175,13 +180,17 @@ Cada linha indica parâmetros específicos além do contexto comum da seção 6.
 | `firestore_permission_denied` | `operation`: `load_semester`, `save_semester`, `update_profile` | Negação explícita do Firestore nas operações selecionadas; não inclui validações locais. |
 | `network_failure` | `operation`: `login`, `signup`, `load_semester`, `save_semester`, `update_profile`. `failure_type`: `offline`, `timeout`, `connection`, `unknown` | Falha de conectividade que interrompe a operação; sem duplicar reCAPTCHA ou permissão. |
 | `javascript_action_failure` | `operation`: `login`, `signup`, `load_semester`, `save_semester`, `update_profile` ou `calculate_af` | Erro nativo de programação capturado na operação e que impede sua conclusão; sem listener global. |
-| `semester_load_performance` | `duration_ms` e `result: success\|failure` | Conclusão ou falha da consulta e processamento do semestre existente, com uma medição por operação. |
+| `semester_load_performance` | `duration_ms`, `result: success\|failure` e `load_source: initial\|manual_switch\|after_create` quando aplicável | Resultado da carga atual. Recargas do mesmo semestre sem troca deliberada podem omitir a origem. |
+| `account_feature_blocked` | `feature: semester_selector\|global_average` | Interação anônima bloqueada, uma vez por recurso e documento. |
+| `academic_limit_reached` | `limit_type: subjects_guest\|subjects_signed_in\|semesters_signed_in`; `result: reached\|blocked` | Adição atinge o teto ou uma tentativa observável é bloqueada. Uma vez por combinação e documento. Semestres carregados ficam fora da medição de alcance. |
+| `semester_created` | `creation_mode: automatic\|manual`; `semester_count_band: one\|multiple` quando confiável | Backend retorna `created: true`. A primeira criação automática tem faixa `one`. A manual usa `multiple` quando já havia histórico na lista. |
+| `global_average_mode_changed` | `mode: complete_only\|include_current` | Alteração deliberada e efetiva por usuário autenticado. |
 
 ## 15. Regras de deduplicação
 
 As regras por documento da calculadora e os bloqueios de tentativas em andamento estão nas seções 8 e 9. O primeiro salvamento usa a transação da seção 10. O classificador escolhe uma categoria técnica por captura, conforme seção 12. O carregamento passa o instante inicial ao processamento interno para gerar uma única medição. Um mesmo erro pode gerar o diagnóstico e o resultado da operação porque estes representam dimensões diferentes.
 
-Não há contador global, identificador adicional ou deduplicação por sessão oficial do GA4. O contexto do clique é resolvido uma vez pelo listener compartilhado. Tentativas deliberadas posteriores continuam elegíveis para eventos.
+Interesse e limites são deduplicados em memória por documento, incluindo chamadas simultâneas. Uma recarga ou nova aba pode registrar uma nova ocorrência. Restaurar o mesmo documento preserva o estado. A recusa do 21º semestre pode ser observada pelo retorno do backend quando a lista ficou desatualizada. A opção nativa desabilitada deixa cliques sem evento confiável. A deduplicação não usa um identificador próprio nem as sessões oficiais do GA4.
 
 ## 16. Privacidade e dados proibidos
 

@@ -76,11 +76,14 @@ let authReady = false;
 
 onAuthStateChanged(auth, async (user) => {
   authReady = true;
-  startGlobalAverage(user, () => mostrarMensagem(
-    "Entre ou crie uma conta gratuita para acompanhar sua média global ao longo da graduação.",
-    true,
-    globalAverageAccessMsg
-  ));
+  startGlobalAverage(user, () => {
+    if (!auth.currentUser) void trackEvent("account_feature_blocked", { feature: "global_average" });
+    mostrarMensagem(
+      "Entre ou crie uma conta gratuita para acompanhar sua média global ao longo da graduação.",
+      true,
+      globalAverageAccessMsg
+    );
+  });
   const session = ++sessionVersion;
   selectionVersion++;
   semesters = [];
@@ -118,7 +121,7 @@ async function loadUserSemesters(session, uid) {
   if (existing) {
     semesters = list;
     semestreSelect.disabled = false;
-    await selectSemester(uid, existing.id, { preserveDraft: true });
+    await selectSemester(uid, existing.id, { preserveDraft: true, loadSource: "initial" });
     if (isCurrentSession(session, uid)) setGlobalSemesters(uid, semesters);
     return;
   }
@@ -127,10 +130,15 @@ async function loadUserSemesters(session, uid) {
   try {
     const first = await initializeSemester();
     if (!isCurrentSession(session, uid)) return;
+    if (first.created === true) {
+      void trackEvent("semester_created", { creation_mode: "automatic", semester_count_band: "one" });
+    }
 
     semesters = [first];
     setGlobalSemesters(uid, semesters);
-    await selectSemester(uid, first.id, { preserveDraft: true, knownEmpty: first.created });
+    await selectSemester(uid, first.id, {
+      preserveDraft: true, knownEmpty: first.created, loadSource: first.created ? "after_create" : "initial"
+    });
     if (isCurrentSession(session, uid)) semestreSelect.disabled = false;
   } catch (error) {
     if (!isCurrentSession(session, uid)) return;
@@ -275,7 +283,9 @@ function adicionarMateria() {
   const materias = materiasContainer.querySelectorAll(".materia");
   const authenticated = Boolean(auth.currentUser);
   const limit = authenticated ? AUTHENTICATED_SUBJECT_LIMIT : ANONYMOUS_SUBJECT_LIMIT;
+  const limitType = authenticated ? "subjects_signed_in" : "subjects_guest";
   if (materias.length >= limit) {
+    void trackEvent("academic_limit_reached", { limit_type: limitType, result: "blocked" });
     const message = authenticated
       ? `Limite máximo de ${limit} matérias atingido.`
       : `Você atingiu o limite de ${limit} matérias. Crie uma conta gratuita para adicionar até ${AUTHENTICATED_SUBJECT_LIMIT} matérias por semestre.`;
@@ -290,6 +300,7 @@ function adicionarMateria() {
   materiasContainer.appendChild(div);
   trackCalculatorStart();
   void trackEvent("subject_add");
+  if (index === limit) void trackEvent("academic_limit_reached", { limit_type: limitType, result: "reached" });
   mostrarMensagem(`Matéria ${index} adicionada.`);
 }
 
@@ -349,6 +360,7 @@ function interceptGuestSemesterInteraction(event, showMessage = true) {
   if (!authReady || auth.currentUser) return;
   event.preventDefault();
   if (showMessage) {
+    void trackEvent("account_feature_blocked", { feature: "semester_selector" });
     mostrarMensagem(
       `Entre ou crie uma conta gratuita para salvar e gerenciar até ${MAX_SEMESTERS} semestres.`,
       true,
@@ -394,12 +406,16 @@ semestreSelect.addEventListener("change", async () => {
   if (!user) return;
 
   if (semestreSelect.selectedOptions[0]?.dataset.action !== "add") {
-    await selectSemester(user.uid, semestreSelect.value);
+    const id = semestreSelect.value;
+    await selectSemester(user.uid, id, { loadSource: id === selectedSemesterId ? undefined : "manual_switch" });
     return;
   }
 
   semestreSelect.value = selectedSemesterId;
-  if (semesters.length >= MAX_SEMESTERS) return;
+  if (semesters.length >= MAX_SEMESTERS) {
+    void trackEvent("academic_limit_reached", { limit_type: "semesters_signed_in", result: "blocked" });
+    return;
+  }
 
   const input = prompt('Digite o semestre no formato aaaa/s:')?.trim();
   if (!input) return;
@@ -418,12 +434,23 @@ semestreSelect.addEventListener("change", async () => {
   try {
     const created = await addSemester(nome);
     if (!isCurrentSession(session, user.uid)) return;
+    if (created.created === true) {
+      void trackEvent("semester_created", {
+        creation_mode: "manual", semester_count_band: semesters.length ? "multiple" : undefined
+      });
+    }
 
     semesters = [...semesters, created].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
     setGlobalSemesters(user.uid, semesters);
-    await selectSemester(user.uid, created.id);
+    if (created.created === true && semesters.length === MAX_SEMESTERS) {
+      void trackEvent("academic_limit_reached", { limit_type: "semesters_signed_in", result: "reached" });
+    }
+    await selectSemester(user.uid, created.id, { loadSource: created.created === true ? "after_create" : undefined });
   } catch (error) {
     if (isCurrentSession(session, user.uid)) {
+      if (error.code === "functions/resource-exhausted") {
+        void trackEvent("academic_limit_reached", { limit_type: "semesters_signed_in", result: "blocked" });
+      }
       mostrarMensagem(error.message || "Erro ao adicionar semestre.", true);
     }
   } finally {

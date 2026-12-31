@@ -32,9 +32,19 @@
 
 O código controla a oposição, os parâmetros explícitos e as opções da tag. Ele não muda retenção no servidor, compartilhamento, identidades de relatório, vinculações, destinos, regras de eventos ou configurações de medição otimizada no painel. Não habilitar personalização da publicidade como extensão desta avaliação de Analytics.
 
+### Validação da Etapa 6 em Development
+
+1. Ative a depuração para o navegador de testes e abra **Administrador → Exibição de dados → DebugView**. Confirme o destino Development na rede. O harness automatizado intercepta os envios e não preenche o DebugView.
+2. Na calculadora como visitante, tente abrir os dois seletores e adicionar a nona matéria. Confira `account_feature_blocked` e `academic_limit_reached`. Repita as interações no mesmo documento para validar a deduplicação e a exibição dos avisos.
+3. Cadastre uma conta sintética. Confirme `semester_created` automático e `semester_load_performance` com `after_create`. Crie outro semestre e alterne manualmente. Recarregue e confira `initial`. Mude a modalidade da média e repita a escolha atual para conferir a ausência de novo evento.
+4. Salve, repita sem editar e tente salvar uma entrada inválida. Confira `save_result`, `subject_count_band` e `save_failure_reason`. Inspecione o payload integral para verificar que notas, médias, nomes, UIDs e identificadores de operações ficaram fora dos envios.
+5. Na página Privacidade, ative a oposição. Repita ações em duas abas e confira a interrupção. Após reativar, confira novas ações e o destino da coleta. [DebugView](https://support.google.com/analytics/answer/7201382).
+
 ## Dimensões e métrica personalizadas
 
 Em **Administrador → Exibição de dados → Definições personalizadas**, cadastrar as categorias do [catálogo central](Google-Analytics-Referencia-Tecnica.md#14-catálogo-completo-de-eventos-e-parâmetros) como dimensões de evento conforme os relatórios desejados. O catálogo é a fonte dos nomes e valores. Evitar duplicar dimensões nativas de página. Cadastrar `duration_ms` como métrica de evento em **Milissegundos** e separar por nome de evento nas análises. Verificar valores positivos em múltiplos de 100 e as definições em ambas as propriedades. Nenhuma configuração aplicada é comprovada por este roteiro.
+
+Para a Etapa 6, priorize `feature`, `limit_type`, `save_result` e `save_failure_reason` para o funil e a qualidade. Registre `creation_mode`, `semester_count_band`, `load_source`, `mode` e `subject_count_band` conforme o relatório precisar. Reutilize `result`, `navigation_area` e `duration_ms` se já existirem. O valor `12` da faixa deve ser conferido no DebugView e no relatório. [Dimensões com escopo de evento](https://support.google.com/analytics/answer/14239696).
 
 ## Referências
 

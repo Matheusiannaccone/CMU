@@ -13,11 +13,11 @@ As análises implementadas abrangem:
 - Qualidade: recuperação da 404, falhas classificadas do reCAPTCHA, permissão Firestore, rede e erros nativos de JavaScript que interrompem ações. Não existe captura global indiscriminada de erros.
 - Desempenho: `duration_ms` em login, falha de login, salvamento confirmado e carregamento de semestre com sucesso/falha. Usa `performance.now()`, mínimo de 100 ms e arredondamento em intervalos de 100 ms.
 
-O catálogo independente do teste contém **34 eventos personalizados**. A [referência técnica](Google-Analytics-Referencia-Tecnica.md) detalha parâmetros, gatilhos, deduplicação, classificação atômica do primeiro salvamento e limitações de retenção. Esta suíte não cria eventos novos nem instrumenta funcionalidades fora desse catálogo.
+O catálogo atual contém **39 eventos personalizados**. Os cinco primeiros cenários preservam a cobertura histórica de 34 eventos. A jornada da Etapa 6 acrescenta interesse, limites, criação manual e automática, origem do carregamento, modalidades e resultado do salvamento. A [referência técnica](Google-Analytics-Referencia-Tecnica.md) detalha parâmetros, gatilhos e deduplicação.
 
-## Cinco jornadas
+## Jornadas históricas e Etapa 6
 
-Cada teste recebe um contexto novo do navegador, com armazenamento e cookies isolados. A segunda aba da jornada 1 representa outro cliente da mesma pessoa, não um sexto usuário.
+Cada teste recebe um contexto novo do navegador, com armazenamento e cookies isolados. As segundas abas das jornadas 1 e da Etapa 6 representam outros clientes da mesma pessoa. A jornada adicional usa uma resposta perdida após uma gravação no emulador para conferir a confirmação idempotente e uma lista de semestres desatualizada para observar a recusa do 21º.
 
 | Pessoa | Cadastro | Jornada |
 | --- | --- | --- |

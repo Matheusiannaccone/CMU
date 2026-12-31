@@ -54,7 +54,7 @@ async function navigation(page, analytics, selector, area, destination) {
   await analytics.wait("page_view", count + 1);
 }
 
-test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async ({ page, context, analytics: a }) => {
+test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, context, analytics: a }) => {
   console.log("Jornada 1: aquisição, calculadora e navegação");
   page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=cmu_divulgacao#CMU_PRIVATE_NAME_CANARY");
@@ -119,6 +119,8 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   const conflict = peer.waitForEvent("dialog");
   await peer.locator("#salvarNotasBtn").click();
   expect((await conflict).message()).toContain("atualizado em outra sessão");
+  await expect.poll(() => a.sdkEvents.filter(event => event.name === "save_grades_failure" &&
+    event.payload.save_failure_reason === "conflict").length).toBe(1);
   await expect(peer.locator('[name="materia1_nome"]')).toHaveValue(peerDraft);
   expect(a.count("save_grades")).toBe(beforeConcurrent + 1);
   expect(a.events.filter(e => e.en === "save_grades" && e["ep.save_type"] === "first_save")).toHaveLength(1);
@@ -251,7 +253,9 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   const beforeReactivation = a.count("page_view");
   await page.locator("[data-analytics-toggle]").click();
   await a.wait("page_view", beforeReactivation + 1);
-  expect(Object.keys(schema).filter(name => !a.sdkEvents.some(e => e.name === name)), "Catálogo completo observado na jornada 1").toEqual([]);
+  const stage6 = ["account_feature_blocked", "academic_limit_reached", "semester_created", "global_average_mode_changed", "save_grades_failure"];
+  expect(Object.keys(schema).filter(name => !stage6.includes(name) && !a.sdkEvents.some(e => e.name === name)),
+    "Catálogo anterior observado na jornada 1").toEqual([]);
   expect(a.events.some(e => Number(e._et) > 0), "Engajamento nativo transmitido").toBeTruthy();
 });
 
@@ -319,4 +323,127 @@ test("usuário 5 — visitante sem cadastro navega, inicia e abandona cadastro",
   expect(a.count("sign_up_attempt")).toBe(0);
   expect(a.count("sign_up")).toBe(0);
   expect(a.count("calculator_start")).toBe(0);
+});
+
+test("Etapa 6 — interesse, limites, semestres, modalidades e salvamentos confirmados", async ({ page, context, analytics: a }) => {
+  const add = page.locator("#adicionarMateriaBtn");
+  const select = page.locator("#semestreSelect");
+  const saveButton = page.locator("#salvarNotasBtn");
+  const menu = page.locator("#globalAverageMenuButton");
+  const emissions = (name, fields = {}) => a.sdkEvents.filter(event =>
+    event.name === name && Object.entries(fields).every(([key, value]) => event.payload[key] === value));
+  const observed = (name, fields, count = 1) => expect.poll(() => emissions(name, fields).length).toBe(count);
+  const handleDialog = (dialog, period) => dialog.type() === "prompt" ? dialog.accept(period) : dialog.dismiss();
+  page.on("dialog", dialog => handleDialog(dialog, "2023/2"));
+
+  await a.goto("/index.html");
+  await expect(select).toBeVisible();
+  expect(emissions("account_feature_blocked")).toHaveLength(0);
+  for (let retry = 0; retry < 2; retry++) {
+    await select.press("ArrowDown");
+    await expect(page.locator("#semesterAccessMsg")).toContainText("conta gratuita");
+    await menu.click();
+    await expect(page.locator("#globalAverageAccessMsg")).toContainText("conta gratuita");
+  }
+  await observed("account_feature_blocked", { feature: "semester_selector" });
+  await observed("account_feature_blocked", { feature: "global_average" });
+  for (let i = 0; i < 9; i++) await add.click();
+  await expect(page.locator(".materia")).toHaveCount(8);
+  await observed("academic_limit_reached", { limit_type: "subjects_guest", result: "reached" });
+  await observed("academic_limit_reached", { limit_type: "subjects_guest", result: "blocked" });
+  await navigation(page, a, 'a[href="sobre.html#como-calculamos"]', "calculator_help", "about");
+
+  await a.goto("/cadastro.html");
+  await registration(page, a);
+  await page.route("**/createSemester", route => route.fulfill({
+    status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+    json: { error: { status: "UNAVAILABLE", message: "CMU_PRIVATE_ERROR_CANARY" } },
+  }), { times: 1 });
+  await registerSuccessfully(page, a);
+  await expect(page.locator("#retrySemestersBtn")).toBeVisible();
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "no_semester" });
+  await page.locator("#retrySemestersBtn").click();
+  const first = await firstSemesterId(page);
+  await observed("semester_created", { creation_mode: "automatic", semester_count_band: "one" });
+  await observed("semester_load_performance", { load_source: "after_create", result: "success" });
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "validation" });
+  expect(emissions("save_grades")).toHaveLength(0);
+
+  const choose = async mode => {
+    await menu.click();
+    await page.locator(`#globalAverageMenu [data-mode="${mode}"]`).click();
+  };
+  await choose("complete");
+  await choose("include-current");
+  await choose("include-current");
+  await choose("complete");
+  await observed("global_average_mode_changed", { mode: "include_current" });
+  await observed("global_average_mode_changed", { mode: "complete_only" });
+  await fillGrades(page);
+  await saveButton.click();
+  await observed("save_grades", { save_type: "first_save", save_result: "changed", subject_count_band: "up_to_8" });
+  await saveButton.click();
+  await observed("save_grades", { save_type: "update_existing", save_result: "unchanged", subject_count_band: "up_to_8" });
+
+  for (let i = 2; i <= 12; i++) {
+    await add.click();
+    await page.locator(`[name="materia${i}_nome"]`).fill("CMU_PRIVATE_SUBJECT_CANARY");
+    if (i === 11) {
+      await saveButton.click();
+      await observed("save_grades", { save_result: "changed", subject_count_band: "9_to_11" });
+    }
+  }
+  for (let retry = 0; retry < 2; retry++) await add.click();
+  await expect(page.locator(".materia")).toHaveCount(12);
+  await observed("academic_limit_reached", { limit_type: "subjects_signed_in", result: "reached" });
+  await observed("academic_limit_reached", { limit_type: "subjects_signed_in", result: "blocked" });
+
+  // Lose the response to a real emulator commit, then confirm the same logical save.
+  await page.route("**/saveSemesterGrades", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.fulfill({
+      status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+      json: { error: { status: "UNAVAILABLE", message: "CMU_PRIVATE_ERROR_CANARY" } },
+    });
+  }, { times: 1 });
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "technical" });
+  expect(emissions("save_grades", { subject_count_band: "12" })).toHaveLength(0);
+  await saveButton.click();
+  await observed("save_grades", { save_result: "changed", subject_count_band: "12" });
+
+  const account = await auth.getUserByEmail(a.credentials.email);
+  const semesters = db.collection("usuarios").doc(account.uid).collection("semestres");
+  const batch = db.batch();
+  for (let i = 0; i < 18; i++) batch.set(semesters.doc(`legacy-${i}`), { nome: `Legado ${i}` });
+  await batch.commit();
+  await a.goto("/index.html");
+  await expect(select).toHaveValue(first);
+  await observed("semester_load_performance", { load_source: "initial", result: "success" });
+  const peer = await context.newPage();
+  peer.on("dialog", dialog => handleDialog(dialog, "2024/1"));
+  await peer.goto("/index.html");
+  const peerSelect = peer.locator("#semestreSelect");
+  await expect(peerSelect).toHaveValue(first);
+  await expect(peerSelect.locator("option[value=add]")).toBeEnabled();
+  await select.selectOption("add");
+  await observed("semester_created", { creation_mode: "manual", semester_count_band: "multiple" });
+  await observed("academic_limit_reached", { limit_type: "semesters_signed_in", result: "reached" });
+  await observed("semester_load_performance", { load_source: "after_create", result: "success" }, 2);
+  await peerSelect.selectOption("add");
+  await observed("academic_limit_reached", { limit_type: "semesters_signed_in", result: "blocked" });
+  expect(emissions("semester_created")).toHaveLength(2);
+  expect((await semesters.get()).size).toBe(20);
+  await select.selectOption(first);
+  await observed("semester_load_performance", { load_source: "manual_switch", result: "success" });
+  expect(emissions("account_feature_blocked")).toHaveLength(2);
+  await peer.close();
+  await page.locator("#logoutBtn").click();
+  await expect(page.locator("#logoutBtn")).toBeHidden();
+  await menu.click();
+  await observed("account_feature_blocked", { feature: "global_average" }, 2);
+  expect(emissions("global_average_mode_changed")).toHaveLength(2);
 });

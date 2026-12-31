@@ -43,9 +43,10 @@ export function createGlobalAverageMenu(onChange, canOpen) {
 
   for (const option of options) {
     option.addEventListener("click", () => {
+      const changed = option.dataset.mode !== value;
       select(option.dataset.mode);
       close(true);
-      onChange();
+      onChange(changed);
     });
   }
 

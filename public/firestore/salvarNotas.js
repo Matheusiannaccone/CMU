@@ -54,19 +54,30 @@ async function salvarNotas() {
   }
   const semester = getSemesterForSave();
   if (!semester) {
+    void trackEvent("save_grades_failure", { save_failure_reason: "no_semester" });
     alert("Selecione ou crie um semestre antes de salvar suas notas.");
     return;
   }
 
+  let confirmed = false;
   try {
     const { elements, subjects } = prepareSubjects();
     setSemesterSaving(true);
     const startedAt = performance.now();
     const { data } = await saveSemesterGrades(getSaveRequest(semester, subjects));
+    confirmed = true;
     semester.revision = data.revision;
+    // Only the confirmation consumes the pending request. A lost response
+    // leaves the request available for retry and has no success event.
     pendingRequests.delete(semester);
     elements.forEach((element, index) => { element.dataset.materiaId = subjects[index].id; });
-    void trackEvent("save_grades", { save_type: data.saveType, duration_ms: operationDuration(startedAt) });
+    const subjectCountBand = subjects.length <= 8 ? "up_to_8" : subjects.length < AUTHENTICATED_SUBJECT_LIMIT ? "9_to_11" : "12";
+    void trackEvent("save_grades", {
+      save_type: data.saveType,
+      duration_ms: operationDuration(startedAt),
+      save_result: data.changed ? "changed" : "unchanged",
+      subject_count_band: subjectCountBand
+    });
     if (auth.currentUser === user) {
       document.dispatchEvent(new CustomEvent("recalcularMedias", {
         detail: { user, id: semester.id, average: data.average }
@@ -76,6 +87,11 @@ async function salvarNotas() {
       }
     }
   } catch (error) {
+    if (!confirmed) {
+      const validation = error instanceof MateriaValidationError || error.code === "functions/invalid-argument";
+      const reason = error.code === "functions/failed-precondition" ? "conflict" : validation ? "validation" : "technical";
+      void trackEvent("save_grades_failure", { save_failure_reason: reason });
+    }
     if (auth.currentUser !== user || getSemesterForSave() !== semester) return;
     if (error.code === "functions/failed-precondition") {
       const reload = confirm("Este semestre foi atualizado em outra sessão. Recarregue os dados antes de salvar novamente. Recarregar agora descartará as alterações ainda não salvas.");

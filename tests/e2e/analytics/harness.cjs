@@ -16,7 +16,7 @@ const db = app.firestore();
 const auth = app.auth();
 
 const schema = {
-  navigation_click: { navigation_area: ["header", "auth", "main_menu", "footer"], destination: ["home", "about", "contact", "privacy", "login", "signup", "user"] },
+  navigation_click: { navigation_area: ["header", "auth", "main_menu", "footer", "calculator_help"], destination: ["home", "about", "contact", "privacy", "login", "signup", "user"] },
   calculator_start: {}, subject_add: {}, subject_remove: {},
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   as_calculation_used: {}, calculate_af: { minimum_mode: ["default", "custom"] },
@@ -29,14 +29,27 @@ const schema = {
   login_failure: { duration_ms: "duration" },
   auth_page_switch: { from_page: ["login", "signup"], to_page: ["login", "signup"] },
   logout: {}, logout_failure: {}, save_grades_attempt: {}, save_grades_unauthenticated: {},
-  save_grades: { save_type: ["first_save", "update_existing"], duration_ms: "duration" },
+  save_grades: {
+    save_type: ["first_save", "update_existing"], duration_ms: "duration",
+    save_result: ["changed", "unchanged"], subject_count_band: ["up_to_8", "9_to_11", "12"],
+  },
+  save_grades_failure: { save_failure_reason: ["no_semester", "validation", "conflict", "technical"] },
+  account_feature_blocked: { feature: ["semester_selector", "global_average"] },
+  academic_limit_reached: {
+    limit_type: ["subjects_guest", "subjects_signed_in", "semesters_signed_in"], result: ["reached", "blocked"],
+  },
+  semester_created: { creation_mode: ["automatic", "manual"], semester_count_band: ["one", "multiple", undefined] },
+  global_average_mode_changed: { mode: ["complete_only", "include_current"] },
   profile_update_attempt: {}, update_profile: {}, minimum_grade_preference_changed: {},
   not_found_recovery_click: {},
   recaptcha_failure: { operation: ["login", "signup"], failure_type: ["rejected", "timeout", "unavailable", "unknown"] },
   firestore_permission_denied: { operation: ["load_semester", "save_semester", "update_profile"] },
   network_failure: { operation: ["login", "signup", "load_semester", "save_semester", "update_profile"], failure_type: ["offline", "timeout", "connection", "unknown"] },
   javascript_action_failure: { operation: ["login", "signup", "load_semester", "save_semester", "update_profile", "calculate_af"] },
-  semester_load_performance: { duration_ms: "duration", result: ["success", "failure"] },
+  semester_load_performance: {
+    duration_ms: "duration", result: ["success", "failure"],
+    load_source: ["initial", "manual_switch", "after_create", undefined],
+  },
 };
 const titles = {
   "/index.html": "Início", "/sobre.html": "Sobre", "/contato.html": "Contato",

@@ -89,7 +89,7 @@ async function readSemesterGrades(uid, id, isCurrent) {
 }
 
 export async function carregarMaterias(uid, semestreId, {
-  preserveDraft = false, knownEmpty = false, replaceEmpty = false
+  preserveDraft = false, knownEmpty = false, replaceEmpty = false, loadSource
 } = {}) {
   resetSemesterForm({ preserveDraft });
   setFormLoading(true);
@@ -128,7 +128,7 @@ export async function carregarMaterias(uid, semestreId, {
     if (isCurrent()) {
       setFormLoading(false);
       void trackEvent("semester_load_performance", {
-        duration_ms: operationDuration(startedAt), result
+        duration_ms: operationDuration(startedAt), result, load_source: loadSource
       });
     }
   }

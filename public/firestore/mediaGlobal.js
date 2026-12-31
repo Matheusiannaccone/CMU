@@ -4,14 +4,21 @@ import { db } from "../firebase/firestore.js";
 import { collection, getDocsFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
 import { currentSemesterPeriod, globalAverage, isValidGrade, normalizeSemesterPeriod, semesterCompletion } from "../js/academicSummary.js";
 import { createGlobalAverageMenu } from "../js/globalAverageMenu.js";
+import { trackEvent } from "../firebase/analytics.js";
 
 const result = document.getElementById("mediaGlobal");
 const status = document.getElementById("globalAverageStatus");
 let session = null;
 let periodTimer;
 let notifyGuest;
-const mode = createGlobalAverageMenu(() => {
-  if (session) render(session);
+const mode = createGlobalAverageMenu(changed => {
+  if (!session || !isActive(session)) return;
+  render(session);
+  if (changed) {
+    void trackEvent("global_average_mode_changed", {
+      mode: mode.value === "include-current" ? "include_current" : "complete_only"
+    });
+  }
 }, () => {
   if (session && isActive(session)) return true;
   notifyGuest?.();
