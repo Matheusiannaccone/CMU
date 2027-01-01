@@ -1,18 +1,15 @@
 // js/cadastro.js
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
-import { functions } from "../firebase/functions.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
-import { doc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { verifyRecaptchaAttempt } from "./recaptcha.js";
+import { doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+import { nativeRecaptchaErrorMessage } from "./recaptcha.js";
 import { trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
+import { completeProfile } from "./accountProfile.js";
 
 const registerBtn = document.getElementById("registerBtn");
 const cadastroForm = document.getElementById("cadastroForm");
 const msg = document.getElementById("cadastroMessage");
-
-const SITE_KEY = "6Lc0Vz8sAAAAAOUH3njQ74YzthLcezzX1K_y4gi8";
 
 const areaSelect = document.getElementById("area");
 const cursoSelect = document.getElementById("curso");
@@ -73,6 +70,45 @@ nasc.min = DataMin.toISOString().split("T")[0];
 
 trackAuthFormStart(cadastroForm, "sign_up_start");
 let registrationCompleted = false;
+let recoveryUser = null;
+const fields = ["nome", "sobrenome", "nascimento", "curso"];
+
+async function showRecovery(user) {
+  recoveryUser = user;
+  registerBtn.disabled = true;
+  document.querySelector("h1").textContent = "Complete seu cadastro";
+  for (const id of ["email", "senha"]) {
+    document.getElementById(id).hidden = true;
+    document.querySelector(`label[for="${id}"]`).hidden = true;
+  }
+  registerBtn.textContent = "Concluir cadastro";
+  try {
+    const data = (await getDocFromServer(doc(db, "usuarios", user.uid))).data();
+    for (const field of fields) {
+      if (typeof data?.[field] !== "string" || !data[field].trim()) continue;
+      const input = document.getElementById(field);
+      if (field === "curso") {
+        const course = Object.values(cursosPorArea).flat().find(item => item.id === data.curso);
+        input.add(new Option(course?.nome ?? "Curso cadastrado", data.curso));
+        areaSelect.disabled = true;
+      }
+      input.value = data[field];
+      input.disabled = true;
+    }
+  } catch {
+    msg.textContent = "Não foi possível consultar o cadastro. Recarregue a página se precisar tentar novamente.";
+  } finally {
+    registerBtn.disabled = false;
+  }
+}
+
+if (new URLSearchParams(location.search).has("completar")) {
+  registerBtn.disabled = true;
+  void auth.authStateReady().then(() => {
+    if (auth.currentUser) return showRecovery(auth.currentUser);
+    location.replace("login.html");
+  });
+}
 
 cadastroForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -86,9 +122,19 @@ cadastroForm.addEventListener("submit", async (event) => {
   const email = document.getElementById("email").value.trim();
   const senha = document.getElementById("senha").value.trim();
 
-  if (!nome || !sobrenome || !nasc || !curso || !email || !senha) {
+  const profile = { nome, sobrenome, nascimento: nasc, curso };
+  for (const field of fields) {
+    if (field === "curso" ? areaSelect.disabled : document.getElementById(field).disabled) delete profile[field];
+  }
+  if (Object.values(profile).some(value => !value) || (!recoveryUser && (!email || !senha))) {
     void trackEvent("sign_up_validation_error");
     msg.textContent = "Preencha todos os campos.";
+    msg.dataset.state = "error";
+    return;
+  }
+  if (profile.nome?.length > 80 || profile.sobrenome?.length > 80) {
+    void trackEvent("sign_up_validation_error");
+    msg.textContent = "Nome e sobrenome devem ter até 80 caracteres.";
     msg.dataset.state = "error";
     return;
   }
@@ -109,7 +155,7 @@ cadastroForm.addEventListener("submit", async (event) => {
 
   const idade = calcularIdade(nasc);
 
-  if (idade < 18 || idade > 60) {
+  if (profile.nascimento && (!Number.isFinite(idade) || idade < 18 || idade > 60)) {
     void trackEvent("sign_up_validation_error");
     msg.textContent = "Você deve ter entre 18 e 60 anos para se cadastrar.";
     msg.dataset.state = "error";
@@ -120,24 +166,17 @@ cadastroForm.addEventListener("submit", async (event) => {
   let failureStage;
 
   try {
-    const verifyRecaptcha = httpsCallable(functions, 'verifyRecaptcha');
-    await verifyRecaptchaAttempt(SITE_KEY, "signup", verifyRecaptcha);
-  
-    failureStage = "account_creation";
-    const cred = await createUserWithEmailAndPassword(auth, email, senha);
+    if (!recoveryUser) {
+      failureStage = "account_creation";
+      recoveryUser = (await createUserWithEmailAndPassword(auth, email, senha)).user;
+    }
     failureStage = "profile_creation";
-
-    await setDoc(doc(db, "usuarios", cred.user.uid), {
-      nome,
-      sobrenome,
-      nascimento: nasc,
-      curso,
-      mediaMinima: "5",
-    });
+    if (auth.currentUser !== recoveryUser) throw new Error("Entre novamente para concluir o cadastro.");
+    const changed = await completeProfile(recoveryUser, profile);
 
     failureStage = undefined;
     registrationCompleted = true;
-    await trackEvent("sign_up", { method: "email" });
+    if (changed) await trackEvent("sign_up", { method: "email" });
     msg.textContent = "Cadastro realizado com sucesso!";
     msg.dataset.state = "success";
 
@@ -150,9 +189,11 @@ cadastroForm.addEventListener("submit", async (event) => {
       void trackEvent("sign_up_failure", { failure_stage: failureStage });
       trackOperationFailure("signup", error);
     }
-    msg.textContent = error.message;
+    const securityMessage = failureStage === "account_creation" ? nativeRecaptchaErrorMessage(error, "signup") : undefined;
+    msg.textContent = securityMessage ?? error.message;
     msg.dataset.state = "error";
   } finally {
-    registerBtn.disabled = false;
+    if (recoveryUser && !registrationCompleted) await showRecovery(recoveryUser);
+    else registerBtn.disabled = false;
   }
 });

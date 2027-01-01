@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Política de Privacidade — CMU</title>
   <link rel="icon" type="image/png" href="/images/favicon.png">
-  <meta name="description" content="Saiba quais dados o CMU utiliza, como funcionam o cadastro e o semestre salvo e quais serviços de autenticação, segurança e publicidade são usados.">
+  <meta name="description" content="Saiba como o CMU trata os dados da conta e do histórico acadêmico, como gerenciar a análise de uso e como excluir sua conta.">
   <link rel="canonical" href="https://calculadora-medias-universitarias.vercel.app/privacidade.html">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:site_name" content="CMU — Calculadora de Médias Universitárias">
   <meta property="og:title" content="Política de Privacidade — CMU">
-  <meta property="og:description" content="Saiba quais dados o CMU utiliza, como funcionam o cadastro e o semestre salvo e quais serviços de autenticação, segurança e publicidade são usados.">
+  <meta property="og:description" content="Saiba como o CMU trata os dados da conta e do histórico acadêmico, como gerenciar a análise de uso e como excluir sua conta.">
   <meta property="og:url" content="https://calculadora-medias-universitarias.vercel.app/privacidade.html">
   <meta property="og:image" content="https://calculadora-medias-universitarias.vercel.app/images/logo.png">
   <meta property="og:image:alt" content="Logo do CMU">
@@ -89,7 +89,7 @@
         <h1>Política de Privacidade</h1>
         <p>
           <strong>Última atualização:</strong>
-          21 de novembro de 2026.
+          <time datetime="2027-01-01">01 de janeiro de 2027</time>.
         </p>
       </header>
 
@@ -108,89 +108,51 @@
       <h2>Uso da calculadora sem conta</h2>
 
       <p>
-        A calculadora pode ser utilizada sem autenticação. Nesse caso, matérias,
-        notas e demais valores informados são processados diretamente na interface
-        para produzir os resultados exibidos ao usuário.
-      </p>
-
-      <p>
-        Quando o usuário utiliza a calculadora sem estar autenticado, esses dados
-        não são salvos pelo CMU no Cloud Firestore.
+        Sem entrar em uma conta, você pode usar a calculadora com até 8 matérias.
+        O navegador usa os nomes e as notas informados para exibir os resultados.
+        O CMU não salva esses dados no Cloud Firestore nesse modo. A análise de
+        uso do site é separada e pode ocorrer sem login.
       </p>
 
       <h2>Dados da conta e do perfil</h2>
 
       <p>
-        Durante o cadastro, o CMU solicita informações necessárias para criar e
-        manter a conta e o perfil do usuário. Atualmente, essas informações podem
-        incluir:
-      </p>
-
-      <ul>
-        <li>nome;</li>
-        <li>sobrenome;</li>
-        <li>data de nascimento;</li>
-        <li>curso;</li>
-        <li>endereço de e-mail;</li>
-        <li>senha de acesso.</li>
-      </ul>
-
-      <p>
-        A data de nascimento é utilizada para verificar a faixa etária permitida
-        pelo fluxo atual de cadastro. A área acadêmica selecionada durante o
-        cadastro é utilizada para apresentar os cursos disponíveis e não é
-        armazenada como informação do perfil pelo código atual.
+        O cadastro solicita nome, sobrenome, data de nascimento, curso, e-mail
+        e senha. A data de nascimento serve para verificar a faixa etária do
+        cadastro. A área selecionada serve para filtrar os cursos disponíveis
+        e não é gravada no perfil.
       </p>
 
       <p>
-        A autenticação por e-mail e senha é gerenciada pelo
-        <strong>Firebase Authentication</strong>. O código do CMU não grava a
-        senha do usuário nos documentos armazenados no Cloud Firestore.
+        O Firebase Authentication gerencia as credenciais e a sessão. O perfil
+        no Cloud Firestore guarda os dados cadastrais e a média mínima usada no
+        cálculo da AF. Uma cópia do e-mail fica vinculada ao identificador da
+        conta em uma área de acesso restrito. O CMU não grava senhas no Firestore.
       </p>
 
       <p>
-        O perfil atualmente pode armazenar nome, sobrenome, data de nascimento,
-        curso e a média mínima configurada pelo usuário.
-      </p>
-
-      <p>
-        O CMU também mantém uma cópia do endereço de e-mail vinculada ao
-        identificador interno da conta em uma área de dados com acesso restrito,
-        utilizada para funções internas do serviço.
+        Para alterar o e-mail, acesse o perfil e confirme sua senha. O Firebase
+        envia um link ao novo endereço. O endereço anterior continua válido até
+        a confirmação. Depois de confirmar, entre com o novo e-mail. O CMU
+        sincroniza o endereço da conta com o perfil, mantendo seu histórico
+        acadêmico.
       </p>
 
       <h2>Dados acadêmicos salvos</h2>
 
       <p>
-        Quando um usuário autenticado utiliza a função de salvamento, o CMU pode
-        armazenar informações acadêmicas associadas à sua conta, incluindo:
-      </p>
-
-      <ul>
-        <li>identificação e nome do semestre;</li>
-        <li>nomes das matérias;</li>
-        <li>notas AC1;</li>
-        <li>notas AC2;</li>
-        <li>notas AF;</li>
-        <li>notas AG;</li>
-        <li>notas AS;</li>
-        <li>média geral do semestre, quando aplicável.</li>
-      </ul>
-
-      <p>
-        Esses dados são utilizados para permitir que o usuário recupere e edite
-        as informações salvas do semestre.
+        Uma conta permite salvar até 20 semestres com até 12 matérias por
+        semestre. Ao abrir a calculadora com a conta autenticada e sem semestres
+        salvos, o CMU cria um registro para o período atual automaticamente.
+        As matérias e notas são persistidas quando você usa o botão de salvar.
       </p>
 
       <p>
-        A média mínima definida no perfil também é utilizada no cálculo da AF
-        necessária.
-      </p>
-
-      <p>
-        Alguns resultados, como a média por matéria e a AF necessária, podem ser
-        calculados diretamente na interface sem necessariamente serem armazenados
-        como campos separados no banco de dados.
+        O histórico guarda o período do semestre, os nomes das matérias, as
+        notas AC1, AC2, AF, AG e AS e, quando aplicável, a média geral e a
+        indicação de que o semestre está completo. Esses dados permitem
+        consultar e editar o histórico e acompanhar a média global. A média
+        de cada matéria e a AF necessária são calculadas na interface.
       </p>
 
       <h2>Finalidades do tratamento de dados</h2>
@@ -223,40 +185,33 @@
       </p>
 
       <p>
-        <strong>Firebase Authentication:</strong>
-        utilizado para criação de contas, autenticação, gerenciamento de sessão e
-        operações relacionadas ao acesso do usuário.
+        <strong>Firebase Authentication e Identity Platform:</strong>
+        gerenciam as contas, as sessões e as operações de acesso. O
+        <strong>reCAPTCHA Enterprise</strong> avalia sinais de abuso durante
+        a autenticação por e-mail e senha, inclusive no cadastro e no login.
       </p>
 
       <p>
-        <strong>Cloud Firestore:</strong>
-        utilizado para armazenamento dos dados de perfil e das informações
-        acadêmicas salvas pelo usuário.
+        <strong>Cloud Firestore:</strong> guarda o perfil e o histórico
+        acadêmico salvo.
       </p>
 
       <p>
-        <strong>Cloud Functions for Firebase:</strong>
-        utilizado para executar operações de servidor relacionadas à segurança,
-        validação, controle de semestre, sincronização de informações da conta e
-        rotinas de exclusão.
+        <strong>Cloud Functions for Firebase:</strong> executa operações de
+        servidor, incluindo a validação e o salvamento do histórico,
+        a sincronização do e-mail e a exclusão da conta e dos dados associados.
       </p>
 
       <p>
-        <strong>Firebase App Check:</strong>
-        utilizado para ajudar a verificar se solicitações ao backend são
-        originadas da aplicação esperada e reduzir tentativas de abuso.
+        <strong>Firebase App Check:</strong> ajuda a verificar a origem das
+        solicitações nos serviços em que a proteção está configurada.
+        A exigência da verificação depende do serviço e da operação.
       </p>
 
       <p>
-        <strong>Google reCAPTCHA:</strong>
-        utilizado em fluxos como login e cadastro para auxiliar na identificação
-        de comportamentos automatizados ou potencialmente abusivos.
-      </p>
-
-      <p>
-        O token gerado pelo reCAPTCHA é enviado para verificação pelo Google, que
-        retorna informações utilizadas pelo CMU para avaliar a validade da
-        solicitação e possíveis sinais de abuso.
+        <strong>Google Analytics:</strong> mede a audiência e o uso do CMU
+        conforme as preferências descritas na seção
+        <a href="#google-analytics">Google Analytics</a>.
       </p>
 
       <p>
@@ -397,11 +352,12 @@
 
       <p>
         A análise é habilitada por padrão. Você pode desativá-la ou reativá-la
-        nas preferências abaixo. A escolha é guardada neste
-        navegador. Ao desativar a análise, o CMU interrompe novas coletas e
-        tenta remover os cookies analíticos ao seu alcance. Para exercer seus
-        direitos sobre dados já coletados, como solicitar acesso ou exclusão
-        quando aplicável, use a <a href="contato.html">página de Contato</a>.
+        nas preferências abaixo. A escolha é guardada neste navegador e não
+        afeta a calculadora, o login ou as verificações de segurança. Ao
+        desativar a análise, o CMU interrompe novos envios de medição nesse
+        navegador e tenta remover os cookies analíticos ao seu alcance.
+        Para solicitar acesso ou exclusão de dados já coletados, quando
+        aplicável, use a <a href="contato.html">página de Contato</a>.
       </p>
 
       <p>
@@ -484,18 +440,24 @@
       <h2>Retenção e exclusão de dados</h2>
 
       <p>
-        O código atual possui rotinas de servidor capazes de excluir uma conta e
-        remover dados associados a ela.
+        Para solicitar a exclusão, entre na sua conta, abra o
+        <a href="usuario.html">perfil</a>, selecione <strong>Excluir conta</strong>
+        e confirme sua senha.
       </p>
 
       <p>
-        A interface atual ainda não disponibiliza ao usuário um botão específico
-        para iniciar diretamente esse processo de exclusão.
+        O serviço remove os dados de perfil, a cópia restrita do e-mail e o
+        histórico acadêmico vinculado à conta, incluindo semestres, matérias,
+        notas e médias salvas. Em seguida, remove a conta do Firebase
+        Authentication. Se o processo não for concluído, a interface informa
+        a falha. Você pode tentar novamente ou procurar o Contato.
       </p>
 
       <p>
-        O projeto também não possui, no momento, um prazo automático geral de
-        retenção ou eliminação dos dados da conta e do semestre definido no código.
+        O CMU não define um prazo automático geral de retenção para a conta e
+        os dados acadêmicos. A exclusão pelo perfil não elimina automaticamente
+        os dados de medição já enviados ao Analytics, que seguem o tratamento
+        descrito na seção <a href="#google-analytics">Google Analytics</a>.
       </p>
 
       <h2>Direitos e contato</h2>
@@ -522,14 +484,6 @@
           Autoridade Nacional de Proteção de Dados
         </a>.
       </p>
-
-      <!--
-        TODO antes da publicação definitiva da V3.1:
-        - revisar critérios de retenção;
-        - revisar juridicamente as bases legais aplicáveis;
-        - confirmar configuração de consentimento/CMP necessária antes da
-          veiculação de publicidade personalizada nas regiões abrangidas.
-      -->
 
     </main>
 

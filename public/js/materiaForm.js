@@ -10,7 +10,39 @@ const NOTAS = [
   { field: "as", number: 5, label: "AS" },
 ];
 
-export class MateriaValidationError extends Error {}
+export class MateriaValidationError extends Error {
+  constructor(message, input, isValid) {
+    super(message);
+    this.input = input;
+    this.isValid = isValid;
+  }
+}
+
+// Compare academic values, excluding identifiers and calculated fields.
+export function academicSnapshot(subjects) {
+  return JSON.stringify(subjects.map(subject => [
+    subject.nome ?? "", ...NOTAS.map(({ field }) => subject[field] ?? null)
+  ]));
+}
+
+function readGrade(input) {
+  if (input?.validity?.badInput) return "invalid";
+  if (!input?.value.trim()) return null;
+  const value = Number(input.value);
+  return Number.isFinite(value) ? value : "invalid";
+}
+
+export function displayedAcademicSnapshot(container) {
+  const subjects = [...container.querySelectorAll(".materia")].map((materia, offset) => {
+    const index = offset + 1;
+    const subject = { nome: materia.querySelector(`input[name="materia${index}_nome"]`).value };
+    for (const { field, number } of NOTAS) {
+      subject[field] = readGrade(materia.querySelector(`input[name="materia${index}_nota${number}"]`));
+    }
+    return subject;
+  });
+  return academicSnapshot(subjects);
+}
 
 function createInput(attributes) {
   const input = document.createElement("input");
@@ -90,14 +122,15 @@ export function createMateriaElement(index, materia = {}) {
 export function validateMateriaElement(materia, index) {
   const nomeInput = materia.querySelector(`input[name="materia${index}_nome"]`);
   const nome = nomeInput?.value ?? "";
+  const validName = () => Boolean(nomeInput.value.trim()) && nomeInput.value.length <= MATERIA_NAME_MAX_LENGTH;
 
   if (!nome.trim()) {
-    throw new MateriaValidationError(`Informe o nome da Matéria ${index}.`);
+    throw new MateriaValidationError(`Informe o nome da Matéria ${index}.`, nomeInput, validName);
   }
 
   if (nome.length > MATERIA_NAME_MAX_LENGTH) {
     throw new MateriaValidationError(
-      `O nome da Matéria ${index} deve ter no máximo ${MATERIA_NAME_MAX_LENGTH} caracteres.`
+      `O nome da Matéria ${index} deve ter no máximo ${MATERIA_NAME_MAX_LENGTH} caracteres.`, nomeInput, validName
     );
   }
 
@@ -105,23 +138,12 @@ export function validateMateriaElement(materia, index) {
 
   NOTAS.forEach(({ field, number, label }) => {
     const input = materia.querySelector(`input[name="materia${index}_nota${number}"]`);
-    const rawValue = input?.value ?? "";
-
-    if (input?.validity?.badInput) {
+    const isValid = value => value === null || (Number.isFinite(value) && value >= NOTA_MIN && value <= NOTA_MAX);
+    const value = readGrade(input);
+    if (!isValid(value)) {
       throw new MateriaValidationError(
-        `A nota ${label} da Matéria ${index} deve ser um número entre 0 e 10.`
-      );
-    }
-
-    if (rawValue.trim() === "") {
-      result[field] = null;
-      return;
-    }
-
-    const value = Number(rawValue);
-    if (!Number.isFinite(value) || value < NOTA_MIN || value > NOTA_MAX) {
-      throw new MateriaValidationError(
-        `A nota ${label} da Matéria ${index} deve ser um número entre 0 e 10.`
+        `A nota ${label} da Matéria ${index} deve ser um número entre 0 e 10.`,
+        input, () => isValid(readGrade(input))
       );
     }
 

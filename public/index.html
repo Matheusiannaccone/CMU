@@ -6,13 +6,13 @@
   <title>CMU — Calculadora de Médias Universitárias</title>
   <link rel="icon" type="image/png" href="/images/favicon.png">
   <meta name="google-site-verification" content="WgMXKs1bxlYCAPw8fI30aEy0Y6r-pzKtGSJIIiULYc0" />
-  <meta name="description" content="Calcule médias de matérias e a AF necessária no CMU. Com uma conta, você também pode salvar e editar um semestre.">
+  <meta name="description" content="Calcule médias de matérias e a AF necessária no CMU. Com uma conta, você também pode salvar e editar seus semestres.">
   <link rel="canonical" href="https://calculadora-medias-universitarias.vercel.app/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:site_name" content="CMU — Calculadora de Médias Universitárias">
   <meta property="og:title" content="CMU — Calculadora de Médias Universitárias">
-  <meta property="og:description" content="Calcule médias de matérias e a AF necessária no CMU. Com uma conta, você também pode salvar e editar um semestre.">
+  <meta property="og:description" content="Calcule médias de matérias e a AF necessária no CMU. Com uma conta, você também pode salvar e editar seus semestres.">
   <meta property="og:url" content="https://calculadora-medias-universitarias.vercel.app/">
   <meta property="og:image" content="https://calculadora-medias-universitarias.vercel.app/images/logo.png">
   <meta property="og:image:alt" content="Logo do CMU">
@@ -61,23 +61,24 @@
       <h1>Calculadora de Médias Universitárias</h1>
     </header>
 
-    <section class="site-descricao">
-    <p>
-      Organize suas matérias, informe as notas que você já conhece e acompanhe
-      as médias do semestre. Você pode calcular sem conta; faça login para salvar
-      e editar um semestre.
-    </p>
-    </section>
-
     <div class="content-wrapper">
       <main class="main-content">
         <form id="formNotas" action="#" method="post">
           <input type="hidden" id="csrf_token" name="csrf_token" value="">
 
-          <select id="semestreSelect" hidden disabled aria-label="Selecionar semestre">
+          <select id="semestreSelect" disabled aria-label="Selecionar semestre">
             <option value="" disabled selected>Selecione o semestre</option>
-            <option value="add">➕ Adicionar semestre</option>
           </select>
+          <div class="grades-feedback-line">
+            <span aria-hidden="true"></span>
+            <p id="gradesStatus" role="status" aria-atomic="true"></p>
+          </div>
+          <p id="semesterAccessMsg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="legacySemesterNotice" hidden>
+            <span aria-hidden="true">⚠</span> Identifique este semestre para incluí-lo na média global.
+            <button type="button" id="nameLegacySemester">Nomear semestre</button>
+          </p>
+          <button type="button" id="retrySemestersBtn" hidden>Tentar carregar semestres novamente</button>
 
           <div id="materiasContainer">
             <div class="materia visible" id="materia1">
@@ -97,12 +98,49 @@
             </div>
           </div>
 
-          <button type="button" id="adicionarMateriaBtn">Adicionar matéria</button>
+          <button type="button" id="adicionarMateriaBtn" disabled>Adicionar matéria</button>
           <button type="button" id="removerMateriaBtn">Remover matéria</button>
           <button type="button" id="salvarNotasBtn">Salvar notas</button>
           <button type="button" id="calcularAFBtn">Calcular AF</button>
+          <div class="grades-feedback-line">
+            <span aria-hidden="true"></span>
+            <p id="gradesFeedback" role="status" aria-atomic="true"></p>
+          </div>
           <p id="msg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
         </form>
+
+        <dialog id="legacySemesterDialog" class="semester-dialog" aria-labelledby="legacySemesterTitle">
+          <h2 id="legacySemesterTitle">Seu histórico acadêmico evoluiu!</h2>
+          <section id="legacyIdentifyPanel">
+            <p>Agora você pode salvar até 20 semestres gratuitamente e acompanhar sua média global.</p>
+            <p>Identificamos que você já possui notas salvas. Para manter seu histórico organizado, informe a qual semestre essas notas pertencem.</p>
+            <label for="legacyPeriod">Período acadêmico das notas existentes</label>
+            <select id="legacyPeriod"></select>
+            <p>Todas as suas matérias e notas serão preservadas.</p>
+            <div class="legacy-actions">
+              <button type="button" id="confirmLegacyPeriod">Confirmar semestre</button>
+              <button type="button" id="askLegacyDefer">Decidir depois</button>
+            </div>
+          </section>
+          <section id="legacyWarningPanel" hidden>
+            <p>Enquanto seu semestre não for devidamente identificado, ele não será considerado no cálculo da sua média global.</p>
+            <p>Suas matérias e notas continuarão salvas normalmente, e você poderá identificar o semestre posteriormente.</p>
+            <div class="legacy-actions">
+              <button type="button" id="returnLegacyIdentify">Nomear o semestre</button>
+              <button type="button" id="confirmLegacyDefer">Estou ciente disso</button>
+            </div>
+          </section>
+          <p id="legacySemesterError" role="alert" hidden></p>
+        </dialog>
+
+        <dialog id="gradesConflict" class="semester-dialog" aria-labelledby="gradesConflictTitle" aria-describedby="gradesConflictDescription">
+          <h2 id="gradesConflictTitle">Semestre atualizado em outra sessão</h2>
+          <p id="gradesConflictDescription">Há alterações locais não salvas. Você pode manter o rascunho ou recarregar as notas salvas. Recarregar descartará suas alterações locais.</p>
+          <form method="dialog" class="semester-dialog-actions">
+            <button value="keep" autofocus>Manter rascunho</button>
+            <button value="reload">Descartar rascunho e recarregar</button>
+          </form>
+        </dialog>
 
         <div class="medias-container">
           <div class="media-box">
@@ -110,72 +148,34 @@
             <p id="mediaGeral" role="status" aria-live="polite" aria-atomic="true">-</p>
           </div>
 
-          <div id="media-global" class="media-box" hidden>
-            <h2>Média Global</h2>
-            <p id="mediaGlobal">-</p>
+          <div id="media-global" class="media-box">
+            <div class="global-average-heading">
+              <h2>Média Global</h2>
+              <button type="button" id="globalAverageMenuButton" aria-label="Escolher modalidade da média global"
+                aria-expanded="false" aria-controls="globalAverageMenu">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+                  <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+              <div id="globalAverageMenu" role="menu" aria-labelledby="globalAverageMenuButton" hidden>
+                <button type="button" role="menuitemradio" aria-checked="true" tabindex="-1" data-mode="complete">
+                  <span aria-hidden="true">✓</span> Apenas semestres completos
+                </button>
+                <button type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-mode="include-current">
+                  <span aria-hidden="true">✓</span> Incluir semestre atual incompleto
+                </button>
+              </div>
+            </div>
+            <p id="mediaGlobal" role="status" aria-live="polite" aria-atomic="true">-</p>
+            <div id="globalAverageAccessMsg" class="feedback" role="status" aria-live="polite" aria-atomic="true"></div>
+            <small id="globalAverageStatus" role="status" hidden></small>
           </div>
         </div>
 
-        <div class="calculator-guide">
-          <section aria-labelledby="guide-uso">
-            <h2 id="guide-uso" class="guide-usage-title">Como usar o CMU</h2>
-            <ol>
-              <li>Informe o nome da matéria e as notas que você já conhece.</li>
-              <li>Acompanhe a média individual e a média geral; adicione outras matérias quando precisar.</li>
-              <li>Use “Calcular AF” para estimar a nota necessária, se AC1 e AC2 estiverem preenchidas.</li>
-              <li>Faça login se quiser salvar e editar seu semestre depois.</li>
-            </ol>
-          </section>
-
-          <section aria-labelledby="guide-title">
-            <h2 id="guide-title">Entenda seus resultados</h2>
-            <p>O CMU usa a lógica de cálculo descrita abaixo para ajudar você a acompanhar as notas do semestre.</p>
-
-            <section aria-labelledby="guide-calculo">
-              <h3 id="guide-calculo">Como o cálculo funciona</h3>
-              <p>Na lógica atualmente implementada pelo CMU, a média de cada matéria parte desta soma:</p>
-              <p class="guide-formula">Média = (AC1 × 0,15) + (AC2 × 0,30) + (AF × 0,45) + (AG × 0,10)</p>
-              <ul>
-                <li><strong>AC1:</strong> contribui com 15% da média.</li>
-                <li><strong>AC2:</strong> contribui com 30% da média.</li>
-                <li><strong>AF:</strong> contribui com 45% da média.</li>
-                <li><strong>AG:</strong> contribui com 10% da média.</li>
-                <li><strong>AS:</strong> não tem peso próprio; pode substituir uma nota preenchida, conforme explicado a seguir.</li>
-              </ul>
-              <p>Uma nota em branco não contribui para a soma, e seu peso não é redistribuído. A média só aparece quando há pelo menos uma nota preenchida entre AC1, AC2, AF e AG.</p>
-              <div class="guide-example">
-                <h4>Exemplo de média da matéria</h4>
-                <p>Com AC1 = 8, AC2 = 7, AF = 6 e AG = 9:</p>
-                <p class="guide-formula">(8 × 0,15) + (7 × 0,30) + (6 × 0,45) + (9 × 0,10) = 1,20 + 2,10 + 2,70 + 0,90 = 6,90.</p>
-              </div>
-            </section>
-
-          <section aria-labelledby="guide-as">
-            <h3 id="guide-as">Como a AS é considerada?</h3>
-            <p>Quando você informa a AS e já existe alguma nota entre AC1, AC2, AF e AG, o CMU testa a troca da AS por <strong>uma nota preenchida de cada vez</strong>. Ele compara esses resultados com a média original e mostra o maior. Uma troca que diminuiria a média é ignorada; uma nota em branco não é substituída.</p>
-            <p>No exemplo acima, se a AS for 10, trocar a AF de 6 por 10 produz o maior ganho: 1,20 + 2,10 + (10 × 0,45) + 0,90 = <strong>8,70</strong>. Essa é a lógica da ferramenta, sem atribuir à sigla uma definição acadêmica oficial.</p>
-          </section>
-
-          <section aria-labelledby="guide-af">
-            <h3 id="guide-af">Como funciona a AF necessária?</h3>
-            <p>O botão “Calcular AF” estima qual nota de AF levaria a matéria até a média mínima configurada no perfil. Para quem não está autenticado, o CMU usa a meta padrão de 5. É preciso informar AC1 e AC2; AG pode ficar em branco e, nesse caso, contribui com zero.</p>
-            <p class="guide-formula">AF necessária = [meta − (AC1 × 0,15 + AC2 × 0,30 + AG × 0,10)] ÷ 0,45</p>
-            <p>Esse cálculo não considera uma AS informada nem altera a nota de AF já digitada. Se a meta já foi atingida sem AF, o campo mostra 0; se a nota calculada ultrapassa 10, mostra “Impossível”. O resultado numérico é exibido com duas casas decimais.</p>
-            <div class="guide-example">
-              <h4>Exemplo de AF necessária</h4>
-              <p>Com AC1 = 8, AC2 = 7, AG = 9 e meta = 5:</p>
-              <p class="guide-formula">[5 − (8 × 0,15 + 7 × 0,30 + 9 × 0,10)] ÷ 0,45 = (5 − 4,20) ÷ 0,45 = 1,78 (arredondado).</p>
-            </div>
-          </section>
-
-          <section aria-labelledby="guide-medias">
-            <h3 id="guide-medias">Média da matéria e média geral</h3>
-            <p>A <strong>média da matéria</strong> é o resultado individual de uma disciplina, com a eventual substituição pela AS. A <strong>média geral</strong> é a média aritmética das matérias que têm pelo menos uma nota preenchida no semestre mostrado. Por exemplo, matérias com médias exatas de 6,90 e 8,00 produzem média geral de (6,90 + 8,00) ÷ 2 = <strong>7,45</strong>. O cálculo usa os valores das matérias antes do arredondamento exibido.</p>
-          </section>
-
-            <p class="guide-note">O CMU é uma ferramenta auxiliar baseada na lógica implementada neste projeto. Regras acadêmicas podem variar; em caso de dúvida, consulte as orientações oficiais da sua instituição.</p>
-          </section>
-        </div>
+        <p class="calculator-help">
+          Informe notas de 0 a 10. Para calcular a AF necessária, preencha AC1 e AC2.
+          <a href="sobre.html#como-calculamos">Como calculamos as médias</a>
+        </p>
       </main>
     </div>
 
@@ -196,7 +196,6 @@
 <script type="module" src="js/script.js"></script>
 <script type="module" src="js/index.js"></script>
 <script type="module" src="firestore/salvarNotas.js"></script>
-<script type="module" src="firestore/mediaGlobal.js"></script>
 <script type="module" src="/firebase/analytics.js"></script>
 
 </body>

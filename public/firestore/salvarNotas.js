@@ -1,135 +1,129 @@
-// firestore/salvarNotas.js
 import { auth } from "../firebase/auth.js";
-import { db } from "../firebase/firestore.js";
-import {
-  collection,
-  doc,
-  getDocsFromServer,
-  runTransaction,
-  writeBatch
-} from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { getSemesterIdForSave } from "./carregarSemestres.js";
+import { functions } from "../firebase/functions.js";
+import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
+import { carregarMaterias, getSemesterForSave, setSemesterSaving } from "./carregarSemestres.js";
 import { operationDuration, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
+import { AUTHENTICATED_SUBJECT_LIMIT } from "../js/config.js";
+import { MateriaValidationError, validateMateriaElement } from "../js/materiaForm.js";
 import {
-  MateriaValidationError,
-  validateMateriaElement
-} from "../js/materiaForm.js";
+  askToReloadGrades, beginGradesSave, confirmGradesSave, finishGradesSave,
+  setGradesFeedback, showGradesValidation
+} from "../js/gradesFeedback.js";
 
-// ---------------- ELEMENTOS ----------------
 const materiasContainer = document.getElementById("materiasContainer");
-const mediaGeralEl = document.getElementById("mediaGeral");
 const salvarBtn = document.getElementById("salvarNotasBtn");
-const DELETE_BATCH_SIZE = 450;
+const saveSemesterGrades = httpsCallable(functions, "saveSemesterGrades");
+const saveRequests = new WeakMap();
 
-export function getStaleMateriaIds(existingIds, currentIds) {
-  const currentIdSet = new Set(currentIds);
-  return existingIds.filter(id => !currentIdSet.has(id));
-}
+if (salvarBtn) salvarBtn.addEventListener("click", salvarNotas);
 
-async function commitSemesterBatches(existingDocs, currentIds, firstBatch) {
-  const staleIds = new Set(getStaleMateriaIds(
-    existingDocs.map(docSnap => docSnap.id),
-    currentIds
-  ));
-  const staleDocs = existingDocs.filter(docSnap => staleIds.has(docSnap.id));
-
-  for (let start = 0; start === 0 || start < staleDocs.length; start += DELETE_BATCH_SIZE) {
-    const batch = start === 0 ? firstBatch : writeBatch(db);
-    const chunk = staleDocs.slice(start, start + DELETE_BATCH_SIZE);
-
-    chunk.forEach(docSnap => batch.delete(docSnap.ref));
-    await batch.commit();
+function prepareSubjects() {
+  const elements = [...materiasContainer.querySelectorAll(".materia")];
+  if (elements.length > AUTHENTICATED_SUBJECT_LIMIT) {
+    throw new MateriaValidationError("Este semestre tem mais de 12 matérias. Reduza a quantidade antes de salvar.");
   }
+  const occupiedIds = new Set(elements.map(element => element.dataset.materiaId));
+  let nextIndex = 1;
+  const subjects = elements.map((element, index) => {
+    let id = element.dataset.materiaId;
+    if (!id) {
+      while (occupiedIds.has(`materia${nextIndex}`)) nextIndex++;
+      id = `materia${nextIndex++}`;
+    }
+    return { id, ...validateMateriaElement(element, index + 1) };
+  });
+  return { elements, subjects };
 }
 
-async function saveSemester(materiasRef, subjectWrites, averageWrite) {
-  let existing = await getDocsFromServer(materiasRef);
-  const writes = averageWrite ? [...subjectWrites, averageWrite] : subjectWrites;
-
-  if (existing.empty) {
-    const firstSave = await runTransaction(db, async transaction => {
-      // Todo salvamento contém materia1. Sua criação arbitra o primeiro salvamento.
-      const firstSubject = await transaction.get(subjectWrites[0].ref);
-      if (firstSubject.exists()) return false;
-
-      for (const { ref, data } of writes) transaction.set(ref, data);
-      return true;
-    });
-    if (firstSave) return "first_save";
-
-    // O salvamento concorrente pode ter criado matérias que agora precisam ser removidas.
-    existing = await getDocsFromServer(materiasRef);
-  }
-
-  const batch = writeBatch(db);
-  for (const { ref, data } of writes) batch.set(ref, data);
-  await commitSemesterBatches(existing.docs, subjectWrites.map(({ ref }) => ref.id), batch);
-  return "update_existing";
-}
-
-// ---------------- EVENTO ----------------
-if (salvarBtn) {
-  salvarBtn.addEventListener("click", salvarNotas);
-}
-
-// ---------------- FUNÇÃO PRINCIPAL ----------------
 async function salvarNotas() {
   if (salvarBtn.disabled) return;
   void trackEvent("save_grades_attempt");
   const user = auth.currentUser;
   if (!user) {
     void trackEvent("save_grades_unauthenticated");
-    alert("Você precisa estar logado para salvar.");
+    setGradesFeedback("info", "Entre ou crie uma conta gratuita para salvar suas notas.");
+    return;
+  }
+  const semester = getSemesterForSave();
+  if (!semester) {
+    void trackEvent("save_grades_failure", { save_failure_reason: "no_semester" });
+    setGradesFeedback("error", "Selecione ou crie um semestre antes de salvar suas notas.");
     return;
   }
 
+  let confirmed = false;
+  let restoreSaveFocus = false;
   try {
-    const materias = materiasContainer.querySelectorAll(".materia");
-    if (materias.length === 0) return;
-    const materiasValidadas = Array.from(materias, (materia, position) => ({
-      index: position + 1,
-      data: validateMateriaElement(materia, position + 1),
-    }));
+    const { elements, subjects } = prepareSubjects();
+    const body = { semesterId: semester.id, revision: semester.revision, subjects };
+    const key = JSON.stringify(body);
+    const previous = saveRequests.get(semester);
+    if (previous?.key === key && previous.confirmed) {
+      confirmGradesSave(semester, subjects, false);
+      return;
+    }
 
-    salvarBtn.disabled = true;
+    // Uma tentativa pendente substitui a confirmação anterior. Se a resposta
+    // se perder, o mesmo conteúdo deve repetir a solicitação com o mesmo ID.
+    const requestId = previous?.key === key ? previous.requestId : crypto.randomUUID();
+    saveRequests.set(semester, { key, requestId });
+    setSemesterSaving(true);
+    beginGradesSave(semester);
     const startedAt = performance.now();
-
-    const semestreId = await getSemesterIdForSave();
-    const materiasRef = collection(
-      db,
-      "usuarios",
-      user.uid,
-      "semestres",
-      semestreId,
-      "materias"
-    );
-    const subjectWrites = materiasValidadas.map(({ index, data }) => ({
-      ref: doc(materiasRef, `materia${index}`),
-      data
-    }));
-
-    // ---------- SALVAR MÉDIA GERAL ----------
-    const mediaGeral = mediaGeralEl.textContent;
-    const averageWrite = mediaGeral && mediaGeral !== "-" ? {
-      ref: doc(db, "usuarios", user.uid, "medias", semestreId),
-      data: { semestre: semestreId, mediaGeral: Number(mediaGeral) }
-    } : null;
-
-    const saveType = await saveSemester(materiasRef, subjectWrites, averageWrite);
-    void trackEvent("save_grades", { save_type: saveType, duration_ms: operationDuration(startedAt) });
-    alert("Notas e média geral salvas com sucesso.");
-  } catch (err) {
-    console.error("Erro ao salvar notas:", err);
-
-    if (err instanceof MateriaValidationError) {
-      alert(err.message);
-    } else if (err.code === "functions/failed-precondition") {
-      alert("Esta conta possui mais de um semestre e requer revisão antes de salvar.");
+    const { data } = await saveSemesterGrades({ ...body, requestId });
+    confirmed = true;
+    semester.revision = data.revision;
+    saveRequests.set(semester, { key: JSON.stringify({ ...body, revision: data.revision }), confirmed: true });
+    elements.forEach((element, index) => { element.dataset.materiaId = subjects[index].id; });
+    const subjectCountBand = subjects.length <= 8 ? "up_to_8" : subjects.length < AUTHENTICATED_SUBJECT_LIMIT ? "9_to_11" : "12";
+    void trackEvent("save_grades", {
+      save_type: data.saveType,
+      duration_ms: operationDuration(startedAt),
+      save_result: data.changed ? "changed" : "unchanged",
+      subject_count_band: subjectCountBand
+    });
+    if (auth.currentUser === user) {
+      document.dispatchEvent(new CustomEvent("recalcularMedias", {
+        detail: { user, id: semester.id, average: data.average }
+      }));
+      if (getSemesterForSave() === semester) {
+        confirmGradesSave(semester, subjects, data.changed);
+      }
+    }
+  } catch (error) {
+    if (!confirmed) {
+      const validation = error instanceof MateriaValidationError || error.code === "functions/invalid-argument";
+      const reason = error.code === "functions/failed-precondition" ? "conflict" : validation ? "validation" : "technical";
+      void trackEvent("save_grades_failure", { save_failure_reason: reason });
+    }
+    if (auth.currentUser !== user || getSemesterForSave() !== semester) return;
+    if (error.code === "functions/failed-precondition") {
+      finishGradesSave();
+      setGradesFeedback("error", "Notas não salvas. Recarregue o semestre atualizado em outra sessão para salvar novamente.");
+      const reload = await askToReloadGrades();
+      if (auth.currentUser !== user || getSemesterForSave() !== semester) return;
+      if (reload) {
+        try {
+          await carregarMaterias(user.uid, semester.id, { preserveDraft: true, replaceEmpty: true });
+        } catch {
+          if (auth.currentUser === user) {
+            setGradesFeedback("error", "Notas não salvas. Não foi possível recarregar as matérias. Selecione o semestre novamente para tentar.");
+          }
+        }
+      } else {
+        restoreSaveFocus = true;
+      }
+    } else if (error instanceof MateriaValidationError) {
+      showGradesValidation(error);
     } else {
-      trackOperationFailure("save_semester", err);
-      alert(err.message || "Não foi possível salvar as notas.");
+      trackOperationFailure("save_semester", error);
+      setGradesFeedback("error", error.code === "functions/invalid-argument"
+        ? "Notas não salvas. Revise os nomes e as notas das matérias."
+        : "Não foi possível salvar suas notas. Tente novamente.");
     }
   } finally {
-    salvarBtn.disabled = false;
+    setSemesterSaving(false);
+    finishGradesSave();
+    if (restoreSaveFocus && getSemesterForSave() === semester) salvarBtn.focus();
   }
 }

@@ -123,9 +123,12 @@
       
       <section class="seguranca card">
         <h2>Segurança</h2>
+        <p>E-mail atual: <span id="emailAtualUsuario"></span></p>
 
         <button id="alterarEmailBtn" type="button">Alterar Email</button>
         <button id="alterarSenhaBtn" type="button">Alterar Senha</button>
+        <button id="excluirContaBtn" type="button">Excluir conta</button>
+        <div id="emailChangeNotice" role="status" aria-live="polite" aria-atomic="true"></div>
       </section>
     </main>
 
@@ -142,17 +145,22 @@
 </div>
 
 <dialog class="modal" id="reauthModal" aria-labelledby="reauthTitle">
-  <div class="modal-content">
+  <form class="modal-content" id="reauthForm" novalidate>
     <h2 id="reauthTitle">Confirme sua senha</h2>
 
+    <div id="novoEmailCampo" hidden>
+      <label for="novoEmail">Novo e-mail</label>
+      <input type="email" id="novoEmail" autocomplete="email" maxlength="254" required>
+    </div>
     <label for="senhaAtual">Senha atual</label>
     <input type="password" id="senhaAtual" placeholder="Senha atual" autocomplete="current-password"/>
+    <p id="reauthMessage" role="alert"></p>
 
     <div class="modal-actions">
       <button id="cancelarReauthBtn" type="button">Cancelar</button>
-      <button id="confirmarReauthBtn" type="button">Confirmar</button>
+      <button id="confirmarReauthBtn" type="submit">Confirmar</button>
     </div>
-  </div>
+  </form>
 </dialog>
 
 <script type="module" src="js/usuario.js"></script>

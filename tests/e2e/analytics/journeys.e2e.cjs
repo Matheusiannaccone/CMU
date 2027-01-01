@@ -37,6 +37,13 @@ async function loginSuccessfully(page, analytics) {
   await expect(page.locator("#logoutBtn")).toBeVisible();
 }
 
+async function firstSemesterId(page) {
+  await expect(page.locator("#semestreSelect")).toBeEnabled();
+  await expect(page.locator("#semestreSelect option:checked")).toHaveText(/^\d{4}\/[12]$/);
+  await expect(page.locator("#salvarNotasBtn")).toBeEnabled();
+  return page.locator("#semestreSelect").inputValue();
+}
+
 async function save(page, analytics, type) {
   await analytics.one("save_grades", () => page.locator("#salvarNotasBtn").click(), { save_type: type });
 }
@@ -47,9 +54,83 @@ async function navigation(page, analytics, selector, area, destination) {
   await analytics.wait("page_view", count + 1);
 }
 
-test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async ({ page, context, analytics: a }) => {
+test("Etapa 6.1 — mede os três caminhos de identificação e respeita a privacidade", async ({ page, analytics: a }) => {
+  expect(Object.keys(schema)).toHaveLength(44);
+  const user = await auth.createUser({ ...a.credentials, emailVerified: true });
+  await a.snapshotAccount();
+  const profile = db.collection("usuarios").doc(user.uid);
+  await profile.set({ nome: "Teste", sobrenome: "Migração", nascimento: "2000-01-01", curso: "eng_civil" });
+  const semesters = profile.collection("semestres");
+  for (const id of ["a", "b", "c", "d"]) {
+    await semesters.doc(id).set({ nome: "Histórico" });
+    await semesters.doc(id).collection("materias").doc("preservada").set({ nome: "CMU_PRIVATE_SUBJECT_CANARY", ac1: 0 });
+  }
+  await loginSuccessfully(page, a);
+  const dialog = page.locator("#legacySemesterDialog");
+  const period = page.locator("#legacyPeriod");
+  const confirm = page.locator("#confirmLegacyPeriod");
+  const count = name => a.sdkEvents.filter(event => event.name === `legacy_semester_${name}`).length;
+  const awaitCount = (name, expected) => expect.poll(() => count(name)).toBe(expected);
+  const selectPeriod = async () => {
+    const option = period.locator("option:not([disabled])").nth(1);
+    await period.selectOption(await option.getAttribute("value"));
+  };
+  const identified = source => expect.poll(() => a.sdkEvents.filter(e => e.name === "legacy_semester_identified"
+    && e.payload.migration_source === source)).toHaveLength(1);
+  await expect(dialog).toBeVisible();
+  await awaitCount("prompt_view", 1);
+  await selectPeriod();
+  await confirm.click();
+  await identified("initial_prompt");
+  await awaitCount("prompt_view", 2);
+  await page.locator("#askLegacyDefer").click();
+  await awaitCount("warning_view", 1);
+  expect(count("deferred")).toBe(0);
+  await page.locator("#returnLegacyIdentify").click();
+  await selectPeriod();
+  await confirm.click();
+  await identified("warning_return");
+  await awaitCount("prompt_view", 3);
+  await page.locator("#askLegacyDefer").click();
+  await page.locator("#confirmLegacyDefer").click();
+  await awaitCount("deferred", 1);
+  await awaitCount("prompt_view", 4);
+  await page.locator("#askLegacyDefer").click();
+  await page.locator("#confirmLegacyDefer").click();
+  await awaitCount("deferred", 2);
+  await page.locator("#semestreSelect").selectOption("c");
+  await page.locator("#nameLegacySemester").click();
+  await selectPeriod();
+  await page.route("**/migrateLegacySemester", route => route.fulfill({
+    status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+    json: { error: { status: "UNAVAILABLE", message: "Falha simulada" } }
+  }), { times: 1 });
+  await confirm.click();
+  await expect(page.locator("#legacySemesterError")).toBeVisible();
+  await awaitCount("identify_attempt", 3);
+  expect(count("identified")).toBe(2);
+  await confirm.click();
+  await identified("semester_selector");
+  await awaitCount("identify_attempt", 4);
+  await expect(dialog).toBeHidden();
+
+  await page.evaluate(() => localStorage.setItem("cmu_analytics_opt_out", "true"));
+  await page.reload();
+  await expect(page.locator("#semestreSelect")).toBeEnabled();
+  await page.locator("#semestreSelect").selectOption("d");
+  await page.locator("#nameLegacySemester").click();
+  await selectPeriod();
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  expect(count("prompt_view")).toBe(5);
+  expect(count("warning_view")).toBe(3);
+  expect(count("identify_attempt")).toBe(4);
+  expect(count("identified")).toBe(3);
+});
+
+test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, context, analytics: a }) => {
   console.log("Jornada 1: aquisição, calculadora e navegação");
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html?utm_source=newsletter&utm_medium=email&utm_campaign=cmu_divulgacao#CMU_PRIVATE_NAME_CANARY");
   expect(a.events.some(e => e._fv === "1")).toBeTruthy();
   expect(a.events.some(e => e._ss === "1")).toBeTruthy();
@@ -67,6 +148,8 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await a.one("subject_remove", () => page.locator("#removerMateriaBtn").click());
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click(), { minimum_mode: "default" });
   await a.one("save_grades_unauthenticated", () => page.locator("#salvarNotasBtn").click());
+  await expect(page.locator("#gradesStatus")).toBeEmpty();
+  await expect(page.locator("#gradesFeedback")).toHaveText("Entre ou crie uma conta gratuita para salvar suas notas.");
   await navigation(page, a, '.site-nav a[href="sobre.html"]', "main_menu", "about");
   await navigation(page, a, '.site-footer-links a[href="contato.html"]', "footer", "contact");
   await navigation(page, a, '.site-footer-links a[href="privacidade.html"]', "footer", "privacy");
@@ -79,7 +162,10 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   // Faults are injected at the SDK boundary; real UI and error handlers run.
   await a.fault("createUserWithEmailAndPassword", "auth/email-already-in-use");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "account_creation" });
-  await a.fault("setDoc", "permission-denied");
+  await a.fault("createUserWithEmailAndPassword", "auth/invalid-recaptcha-token");
+  await a.one("recaptcha_failure", () => page.locator("#registerBtn").click(), { operation: "signup", failure_type: "rejected" });
+  await expect(page.locator("#cadastroMessage")).toContainText("Não foi possível concluir a verificação de segurança.");
+  await a.fault("runTransaction", "permission-denied");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "profile_creation" });
   // Account exists after the injected profile failure. Remove only this synthetic account.
   const incomplete = await auth.getUserByEmail(a.credentials.email);
@@ -89,30 +175,43 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
     const { signOut } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js");
     await signOut(auth);
   });
+  await a.goto("/cadastro.html");
+  await registration(page, a);
   await registerSuccessfully(page, a);
   const user = await auth.getUserByEmail(a.credentials.email);
   console.log("Jornada 1: salvamento concorrente e persistência");
+  const semesterId = await firstSemesterId(page);
   await fillGrades(page);
-  // Two tabs of the same person both observe the collection empty before either writes.
+  await a.wait("calculator_start", 2);
+  // Both tabs load revision zero. Only the first confirmed save emits success.
   const peer = await context.newPage();
-  peer.on("dialog", dialog => dialog.accept());
   await peer.goto("/index.html");
   await expect(peer.locator("#logoutBtn")).toBeVisible();
+  await expect(peer.locator("#salvarNotasBtn")).toBeEnabled();
   await fillGrades(peer);
-  await page.evaluate(() => { window.__saveBarrier = true; });
-  await peer.evaluate(() => { window.__saveBarrier = true; });
+  await a.wait("calculator_start", 3);
+  const peerDraft = "Rascunho da outra aba";
+  await peer.locator('[name="materia1_nome"]').fill(peerDraft);
   const beforeConcurrent = a.count("save_grades");
-  await Promise.all([page.locator("#salvarNotasBtn").click(), peer.locator("#salvarNotasBtn").click()]);
-  await a.wait("save_grades", beforeConcurrent + 2);
+  await save(page, a, "first_save");
+  await peer.locator("#salvarNotasBtn").click();
+  const conflict = peer.locator("#gradesConflict");
+  await expect(conflict).toContainText("Semestre atualizado em outra sessão");
+  await expect(conflict).toBeVisible();
+  await conflict.getByRole("button", { name: "Manter rascunho" }).click();
+  await expect(conflict).toBeHidden();
+  await expect.poll(() => a.sdkEvents.filter(event => event.name === "save_grades_failure" &&
+    event.payload.save_failure_reason === "conflict").length).toBe(1);
+  await expect(peer.locator('[name="materia1_nome"]')).toHaveValue(peerDraft);
+  expect(a.count("save_grades")).toBe(beforeConcurrent + 1);
   expect(a.events.filter(e => e.en === "save_grades" && e["ep.save_type"] === "first_save")).toHaveLength(1);
-  expect(a.events.filter(e => e.en === "save_grades" && e["ep.save_type"] === "update_existing")).toHaveLength(1);
   await peer.close();
   await page.locator("#adicionarMateriaBtn").click();
   await fillGrades(page, 2);
   await save(page, a, "update_existing");
   await page.locator("#removerMateriaBtn").click();
   await save(page, a, "update_existing");
-  const subjects = db.collection("usuarios").doc(user.uid).collection("semestres").doc("semestre-unico").collection("materias");
+  const subjects = db.collection("usuarios").doc(user.uid).collection("semestres").doc(semesterId).collection("materias");
   expect((await subjects.get()).docs.map(d => d.id)).toEqual(["materia1"]);
   await a.goto("/index.html");
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("CMU_PRIVATE_SUBJECT_CANARY");
@@ -133,6 +232,7 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   const minimumChanges = a.count("minimum_grade_preference_changed");
   await a.one("update_profile", () => page.locator('#userForm button[type="submit"]').click());
   expect(a.count("minimum_grade_preference_changed")).toBe(minimumChanges);
+  await page.locator("#mediaMinima").fill("8");
   for (const [code, type, event] of [["permission-denied", null, "firestore_permission_denied"], ["unavailable", null, "network_failure"], [null, "TypeError", "javascript_action_failure"]]) {
     await a.fault("setDoc", code, type);
     await a.one(event, () => page.locator('#userForm button[type="submit"]').click(), { operation: "update_profile" });
@@ -142,14 +242,20 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click(), { minimum_mode: "custom" });
   await a.fault("getDoc", "unavailable");
   await a.one("af_config_load_failure", () => page.locator("#calcularAFBtn").click());
+  for (const [status, event, params] of [
+    ["PERMISSION_DENIED", "firestore_permission_denied", {}],
+    ["DEADLINE_EXCEEDED", "network_failure", { failure_type: "timeout" }],
+  ]) {
+    await page.route("**/saveSemesterGrades", route => route.fulfill({
+      status: status === "PERMISSION_DENIED" ? 403 : 504,
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { error: { status, message: "Falha simulada" } },
+    }), { times: 1 });
+    await a.one(event, () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester", ...params });
+  }
   await a.fault("getDocsFromServer", "permission-denied");
-  await a.one("firestore_permission_denied", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester" });
-  await a.fault("getDocsFromServer", "deadline-exceeded");
-  await a.one("network_failure", () => page.locator("#salvarNotasBtn").click(), { operation: "save_semester", failure_type: "timeout" });
-  await a.one("firestore_permission_denied", () => page.evaluate(async () => {
-    const { carregarMaterias } = await import("/firestore/carregarSemestres.js");
-    await carregarMaterias("semestre-nao-autorizado-e2e");
-  }), { operation: "load_semester" });
+  await a.one("firestore_permission_denied", () =>
+    page.locator("#semestreSelect").dispatchEvent("change"), { operation: "load_semester" });
   expect(a.events.some(e => e.en === "semester_load_performance" && e["ep.result"] === "failure")).toBeTruthy();
   await a.fault("signOut", "auth/internal-error");
   await a.one("logout_failure", () => page.locator("#logoutBtn").click());
@@ -164,34 +270,22 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
     if (failure) await a.wait("network_failure", beforeNetwork + 1);
     else expect(a.count("network_failure")).toBe(beforeNetwork);
   }
-  await context.route("**/southamerica-east1/verifyRecaptcha", route => route.fulfill({
-    status: route.request().method() === "OPTIONS" ? 204 : 200,
-    ...(route.request().method() === "OPTIONS" ? {} : { json: { result: { success: true } } }),
-    headers: {
-      "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "authorization, content-type, x-firebase-appcheck",
-    },
-  }));
   await context.setOffline(true);
   try {
     await a.fault("signInWithEmailAndPassword", "auth/network-request-failed");
     await a.one("network_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type: "offline" }, false);
   } finally {
     await context.setOffline(false);
-    await context.unroute("**/southamerica-east1/verifyRecaptcha");
   }
-  // Exercise the real reCAPTCHA wrapper through each form's submission.
-  for (const [code, failure_type] of [["permission-denied", "rejected"], ["deadline-exceeded", "timeout"], ["unavailable", "unavailable"], ["internal", "unknown"]]) {
-    await context.route("**/southamerica-east1/verifyRecaptcha", route => route.fulfill({
-      status: route.request().method() === "OPTIONS" ? 204 : 200,
-      ...(route.request().method() === "OPTIONS" ? {} : { json: { error: { status: code.toUpperCase().replaceAll("-", "_"), message: "CMU_PRIVATE_ERROR_CANARY" } } }),
-      headers: {
-        "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, content-type, x-firebase-appcheck",
-      },
-    }));
+  for (const [code, failure_type] of [
+    ["auth/invalid-recaptcha-token", "rejected"], ["auth/invalid-recaptcha-action", "rejected"],
+    ["auth/missing-recaptcha-token", "unavailable"], ["auth/recaptcha-not-enabled", "unavailable"],
+  ]) {
+    const attempts = a.sdkEvents.filter(event => event.name === "login_attempt").length;
+    await a.fault("signInWithEmailAndPassword", code);
     await a.one("recaptcha_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type });
-    await context.unroute("**/southamerica-east1/verifyRecaptcha");
+    await expect(page.locator("#message")).toContainText("Não foi possível concluir a verificação de segurança.");
+    expect(a.sdkEvents.filter(event => event.name === "login_attempt")).toHaveLength(attempts + 1);
   }
   await loginSuccessfully(page, a);
   await a.goto("/rota-inexistente?email=CMU_PRIVATE_NAME_CANARY#segredo");
@@ -228,22 +322,51 @@ test("usuário 1 — jornada completa, 34 eventos, falhas e privacidade", async 
   const beforeReactivation = a.count("page_view");
   await page.locator("[data-analytics-toggle]").click();
   await a.wait("page_view", beforeReactivation + 1);
-  expect(Object.keys(schema).filter(name => !a.sdkEvents.some(e => e.name === name)), "Catálogo completo observado na jornada 1").toEqual([]);
+  const stage6 = ["account_feature_blocked", "academic_limit_reached", "semester_created", "global_average_mode_changed", "save_grades_failure"];
+  expect(Object.keys(schema).filter(name => !stage6.includes(name) && !name.startsWith("legacy_semester_") && !a.sdkEvents.some(e => e.name === name)),
+    "Catálogo anterior observado na jornada 1").toEqual([]);
   expect(a.events.some(e => Number(e._et) > 0), "Engajamento nativo transmitido").toBeTruthy();
 });
 
 test("usuário 2 — cadastra, calcula e salva uma vez", async ({ page, analytics: a }) => {
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html", { referer: "https://www.google.com/search?q=cmu" });
   expect(a.events.some(e => e.cs === "google" && e.cm === "organic")).toBeTruthy();
   await navigation(page, a, "#signupBtn", "header", "signup");
   await registration(page, a);
   await registerSuccessfully(page, a);
+  await firstSemesterId(page);
   await fillGrades(page, 1, false);
+  for (let i = 2; i <= 12; i++) {
+    await page.locator("#adicionarMateriaBtn").click();
+    await page.locator(`[name="materia${i}_nome"]`).fill("CMU_PRIVATE_SUBJECT_CANARY");
+  }
+  await a.wait("subject_add", 11);
+  await page.locator("#adicionarMateriaBtn").click();
+  await expect(page.locator(".materia")).toHaveCount(12);
   await save(page, a, "first_save");
+  expect(a.count("subject_add")).toBe(11);
+  expect(a.sdkEvents.filter(event => event.name === "subject_add")).toHaveLength(11);
   expect(a.count("as_calculation_used")).toBe(0);
   expect(a.count("theme_change")).toBe(0);
   expect(a.count("update_profile")).toBe(0);
+});
+
+test("solicitação de alteração de e-mail não emite atualização de perfil", async ({ page, analytics: a }) => {
+  await a.goto("/cadastro.html");
+  await registration(page, a);
+  await registerSuccessfully(page, a);
+  await a.goto("/usuario.html");
+  await expect(page.locator("#nomeUsuario")).toHaveValue("CMU_PRIVATE_NAME_CANARY");
+  const newEmail = `novo-${a.credentials.email}`;
+  a.emails.push(newEmail);
+  await page.locator("#alterarEmailBtn").click();
+  await page.locator("#novoEmail").fill(newEmail);
+  await page.locator("#senhaAtual").fill(a.credentials.password);
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#emailChangeNotice")).toContainText("Confirme seu novo e-mail");
+  await expect(page.locator("#emailAtualUsuario")).toHaveText(a.credentials.email);
+  expect(a.sdkEvents.filter(event => ["profile_update_attempt", "update_profile"].includes(event.name))).toEqual([]);
 });
 
 test("usuário 3 — cadastra e sai sem salvar", async ({ page, analytics: a }) => {
@@ -257,12 +380,19 @@ test("usuário 3 — cadastra e sai sem salvar", async ({ page, analytics: a }) 
 });
 
 test("usuário 4 — visitante sem cadastro usa calculadora e AF", async ({ page, analytics: a }) => {
-  page.on("dialog", dialog => dialog.accept());
+  page.on("dialog", dialog => dialog.accept(dialog.type() === "prompt" ? "2026/1" : undefined));
   await a.goto("/index.html", { referer: "https://parceiro.example.test/artigo" });
   expect(a.events.some(e => e.cs === "external" && e.cm === "referral")).toBeTruthy();
   await fillGrades(page);
+  for (let i = 1; i < 8; i++) await page.locator("#adicionarMateriaBtn").click();
+  await a.wait("subject_add", 7);
+  await page.locator("#adicionarMateriaBtn").click();
+  await page.locator("#adicionarMateriaBtn").click();
+  await expect(page.locator(".materia")).toHaveCount(8);
   await a.one("calculate_af", () => page.locator("#calcularAFBtn").click());
   await a.one("save_grades_unauthenticated", () => page.locator("#salvarNotasBtn").click());
+  expect(a.count("subject_add")).toBe(7);
+  expect(a.sdkEvents.filter(event => event.name === "subject_add")).toHaveLength(7);
   expect(a.count("sign_up")).toBe(0);
   expect(a.count("login")).toBe(0);
   expect(a.count("save_grades")).toBe(0);
@@ -279,4 +409,134 @@ test("usuário 5 — visitante sem cadastro navega, inicia e abandona cadastro",
   expect(a.count("sign_up_attempt")).toBe(0);
   expect(a.count("sign_up")).toBe(0);
   expect(a.count("calculator_start")).toBe(0);
+});
+
+test("Etapa 6 — interesse, limites, semestres, modalidades e salvamentos confirmados", async ({ page, context, analytics: a }) => {
+  const add = page.locator("#adicionarMateriaBtn");
+  const select = page.locator("#semestreSelect");
+  const saveButton = page.locator("#salvarNotasBtn");
+  const menu = page.locator("#globalAverageMenuButton");
+  const emissions = (name, fields = {}) => a.sdkEvents.filter(event =>
+    event.name === name && Object.entries(fields).every(([key, value]) => event.payload[key] === value));
+  const observed = (name, fields, count = 1) => expect.poll(() => emissions(name, fields).length).toBe(count);
+  const handleDialog = (dialog, period) => dialog.type() === "prompt" ? dialog.accept(period) : dialog.dismiss();
+  page.on("dialog", dialog => handleDialog(dialog, "2023/2"));
+
+  await a.goto("/index.html");
+  await expect(select).toBeVisible();
+  expect(emissions("account_feature_blocked")).toHaveLength(0);
+  for (let retry = 0; retry < 2; retry++) {
+    await select.press("ArrowDown");
+    await expect(page.locator("#semesterAccessMsg")).toContainText("conta gratuita");
+    await menu.click();
+    await expect(page.locator("#globalAverageAccessMsg")).toContainText("conta gratuita");
+  }
+  await observed("account_feature_blocked", { feature: "semester_selector" });
+  await observed("account_feature_blocked", { feature: "global_average" });
+  for (let i = 0; i < 9; i++) await add.click();
+  await expect(page.locator(".materia")).toHaveCount(8);
+  await observed("academic_limit_reached", { limit_type: "subjects_guest", result: "reached" });
+  await observed("academic_limit_reached", { limit_type: "subjects_guest", result: "blocked" });
+  await navigation(page, a, 'a[href="sobre.html#como-calculamos"]', "calculator_help", "about");
+
+  await a.goto("/cadastro.html");
+  await registration(page, a);
+  await page.route("**/createSemester", route => route.fulfill({
+    status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+    json: { error: { status: "UNAVAILABLE", message: "CMU_PRIVATE_ERROR_CANARY" } },
+  }), { times: 1 });
+  await registerSuccessfully(page, a);
+  await expect(page.locator("#retrySemestersBtn")).toBeVisible();
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "no_semester" });
+  await page.locator("#retrySemestersBtn").click();
+  const first = await firstSemesterId(page);
+  await observed("semester_created", { creation_mode: "automatic", semester_count_band: "one" });
+  await observed("semester_load_performance", { load_source: "after_create", result: "success" });
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "validation" });
+  expect(emissions("save_grades")).toHaveLength(0);
+
+  const choose = async mode => {
+    await menu.click();
+    await page.locator(`#globalAverageMenu [data-mode="${mode}"]`).click();
+  };
+  await choose("complete");
+  await choose("include-current");
+  await choose("include-current");
+  await choose("complete");
+  await observed("global_average_mode_changed", { mode: "include_current" });
+  await observed("global_average_mode_changed", { mode: "complete_only" });
+  await fillGrades(page);
+  await saveButton.click();
+  await observed("save_grades", { save_type: "first_save", save_result: "changed", subject_count_band: "up_to_8" });
+  await saveButton.click();
+  await expect(page.locator("#gradesFeedback")).toHaveText("Suas notas já estão atualizadas.");
+  expect(emissions("save_grades")).toHaveLength(1);
+  await a.goto("/index.html");
+  await expect(page.locator('[name="materia1_nome"]')).toHaveValue("CMU_PRIVATE_SUBJECT_CANARY");
+  await saveButton.click();
+  await observed("save_grades", { save_type: "update_existing", save_result: "unchanged", subject_count_band: "up_to_8" });
+
+  for (let i = 2; i <= 12; i++) {
+    await add.click();
+    await page.locator(`[name="materia${i}_nome"]`).fill("CMU_PRIVATE_SUBJECT_CANARY");
+    if (i === 11) {
+      await saveButton.click();
+      await observed("save_grades", { save_result: "changed", subject_count_band: "9_to_11" });
+    }
+  }
+  for (let retry = 0; retry < 2; retry++) await add.click();
+  await expect(page.locator(".materia")).toHaveCount(12);
+  await observed("academic_limit_reached", { limit_type: "subjects_signed_in", result: "reached" });
+  await observed("academic_limit_reached", { limit_type: "subjects_signed_in", result: "blocked" });
+
+  // Lose the response to a real emulator commit, then confirm the same logical save.
+  await page.route("**/saveSemesterGrades", async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    await route.fulfill({
+      status: 503, headers: { "Access-Control-Allow-Origin": "*" },
+      json: { error: { status: "UNAVAILABLE", message: "CMU_PRIVATE_ERROR_CANARY" } },
+    });
+  }, { times: 1 });
+  await saveButton.click();
+  await observed("save_grades_failure", { save_failure_reason: "technical" });
+  expect(emissions("save_grades", { subject_count_band: "12" })).toHaveLength(0);
+  await saveButton.click();
+  await observed("save_grades", { save_result: "changed", subject_count_band: "12" });
+
+  const account = await auth.getUserByEmail(a.credentials.email);
+  const semesters = db.collection("usuarios").doc(account.uid).collection("semestres");
+  const batch = db.batch();
+  for (let i = 0; i < 18; i++) batch.set(semesters.doc(`legacy-${i}`), {
+    nome: `Legado ${i}`, legacyIdentificationDeferred: true,
+  });
+  await batch.commit();
+  await a.goto("/index.html");
+  await expect(select).toHaveValue(first);
+  await observed("semester_load_performance", { load_source: "initial", result: "success" }, 2);
+  const peer = await context.newPage();
+  peer.on("dialog", dialog => handleDialog(dialog, "2024/1"));
+  await peer.goto("/index.html");
+  const peerSelect = peer.locator("#semestreSelect");
+  await expect(peerSelect).toHaveValue(first);
+  await expect(peerSelect.locator("option[value=add]")).toBeEnabled();
+  await select.selectOption("add");
+  await observed("semester_created", { creation_mode: "manual", semester_count_band: "multiple" });
+  await observed("academic_limit_reached", { limit_type: "semesters_signed_in", result: "reached" });
+  await observed("semester_load_performance", { load_source: "after_create", result: "success" }, 2);
+  await peerSelect.selectOption("add");
+  await observed("academic_limit_reached", { limit_type: "semesters_signed_in", result: "blocked" });
+  expect(emissions("semester_created")).toHaveLength(2);
+  expect((await semesters.get()).size).toBe(20);
+  await select.selectOption(first);
+  await observed("semester_load_performance", { load_source: "manual_switch", result: "success" });
+  expect(emissions("account_feature_blocked")).toHaveLength(2);
+  await peer.close();
+  await page.locator("#logoutBtn").click();
+  await expect(page.locator("#logoutBtn")).toBeHidden();
+  await menu.click();
+  await observed("account_feature_blocked", { feature: "global_average" }, 2);
+  expect(emissions("global_average_mode_changed")).toHaveLength(2);
 });

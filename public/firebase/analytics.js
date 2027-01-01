@@ -103,7 +103,8 @@ const navigationAreas = {
   header: ["login", "signup", "user"],
   auth: ["login", "signup"],
   main_menu: ["home", "about", "contact", "privacy"],
-  footer: ["about", "contact", "privacy"]
+  footer: ["about", "contact", "privacy"],
+  calculator_help: ["about"]
 };
 
 const eventParameters = {
@@ -125,7 +126,11 @@ const eventParameters = {
   subject_add: {},
   subject_remove: {},
   as_calculation_used: {},
-  af_config_load_failure: {}
+  af_config_load_failure: {},
+  legacy_semester_prompt_view: {},
+  legacy_semester_warning_view: {},
+  legacy_semester_deferred: {},
+  legacy_semester_identify_attempt: {}
 };
 
 const networkOperations = ["login", "signup", "load_semester", "save_semester", "update_profile"];
@@ -145,10 +150,27 @@ const featureEventParameters = {
     failure_type: ["offline", "timeout", "connection", "unknown"]
   },
   javascript_action_failure: { operation: [...networkOperations, "calculate_af"] },
-  semester_load_performance: { duration_ms: isDuration, result: ["success", "failure"] },
+  semester_load_performance: {
+    duration_ms: isDuration, result: ["success", "failure"],
+    load_source: value => value === undefined || ["initial", "manual_switch", "after_create"].includes(value)
+  },
   sign_up_failure: { failure_stage: ["account_creation", "profile_creation"] },
   auth_page_switch: { from_page: ["login", "signup"], to_page: ["login", "signup"] },
-  save_grades: { save_type: ["first_save", "update_existing"], duration_ms: isDuration },
+  save_grades: {
+    save_type: ["first_save", "update_existing"], duration_ms: isDuration,
+    save_result: ["changed", "unchanged"], subject_count_band: ["up_to_8", "9_to_11", "12"]
+  },
+  save_grades_failure: { save_failure_reason: ["no_semester", "validation", "conflict", "technical"] },
+  account_feature_blocked: { feature: ["semester_selector", "global_average"] },
+  academic_limit_reached: {
+    limit_type: ["subjects_guest", "subjects_signed_in", "semesters_signed_in"], result: ["reached", "blocked"]
+  },
+  semester_created: {
+    creation_mode: ["automatic", "manual"],
+    semester_count_band: value => value === undefined || ["one", "multiple"].includes(value)
+  },
+  global_average_mode_changed: { mode: ["complete_only", "include_current"] },
+  legacy_semester_identified: { migration_source: ["initial_prompt", "warning_return", "semester_selector"] },
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   calculate_af: { minimum_mode: ["default", "custom"] },
   theme_change: {
@@ -161,6 +183,7 @@ let analyticsPromise;
 let analytics;
 let preferenceForThisPage;
 let refreshPanel;
+const documentEvents = new Set();
 
 function isOptedOut() {
   if (preferenceForThisPage !== undefined) return preferenceForThisPage;
@@ -251,20 +274,28 @@ export async function trackEvent(eventName, parameters = {}) {
     for (const [key, rule] of Object.entries(featureEventParameters[eventName])) {
       const value = parameters?.[key];
       if (!(typeof rule === "function" ? rule(value) : rule.includes(value))) return;
-      payload[key] = value;
+      if (value !== undefined) payload[key] = value;
     }
     if (eventName === "auth_page_switch" && payload.from_page === payload.to_page) return;
   } else {
     if (!Object.hasOwn(eventParameters, eventName)) return;
     payload = eventParameters[eventName];
   }
+  const once = eventName === "account_feature_blocked" || eventName === "academic_limit_reached";
+  const key = once ? JSON.stringify([eventName, payload]) : null;
+  if (once && (!allowed || isOptedOut() || documentEvents.has(key))) return;
+  if (once) documentEvents.add(key);
+  let sent = false;
   try {
     const instance = await startCollection();
     if (instance && !isOptedOut()) {
       logEvent(instance, eventName, { ...pageContext, ...payload });
+      sent = true;
     }
   } catch {
     // A medição é opcional para a aplicação.
+  } finally {
+    if (once && !sent) documentEvents.delete(key);
   }
 }
 
@@ -274,8 +305,9 @@ export function operationDuration(startedAt) {
 
 export function trackOperationFailure(operation, error) {
   const code = error?.code;
-  if (firestoreOperations.includes(operation) &&
-      (code === "permission-denied" || code === "firestore/permission-denied")) {
+  if ((firestoreOperations.includes(operation) &&
+      (code === "permission-denied" || code === "firestore/permission-denied")) ||
+      (operation === "save_semester" && code === "functions/permission-denied")) {
     void trackEvent("firestore_permission_denied", { operation });
     return;
   }
@@ -346,6 +378,8 @@ function trackNavigation(event) {
     navigation_area = "main_menu";
   } else if (link.closest(".site-footer-links")) {
     navigation_area = "footer";
+  } else if (pagePath === "/index.html" && destination === "about" && url.hash === "#como-calculamos") {
+    navigation_area = "calculator_help";
   } else {
     return;
   }

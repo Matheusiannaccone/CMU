@@ -11,27 +11,125 @@
 
 .main-content {
     flex: 1;
-}
-
-/* ========== DESCRIÇÃO DO SITE ========== */
-.site-descricao {
-    max-width: 800px;
-    margin: 20px auto 30px;
-    padding: 0 15px;
-    font-size: 15px;
-    line-height: 1.6;
-    color: var(--cor-texto);
-}
-
-.site-descricao p {
-    margin-bottom: 10px;
-}
-
-body.dark-mode .site-descricao {
-    color: var(--cor-texto-escuro);
+    min-width: 0;
 }
 
 /* ========== FORMULÁRIO ========== */
+.semester-dialog {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: clamp(1rem, 4vw, 1.75rem);
+    border: 1px solid var(--cor-borda);
+    border-radius: 8px;
+    background: var(--cor-surface);
+    color: inherit;
+}
+
+.semester-dialog::backdrop { background: rgb(0 0 0 / 55%); }
+.semester-dialog h2 { margin-bottom: .875rem; }
+.semester-dialog p { margin-bottom: .875rem; }
+#legacySemesterDialog label { display: block; font-weight: 600; }
+#semestreSelect,
+#legacyPeriod {
+    min-width: 0;
+    max-width: 100%;
+    text-overflow: ellipsis;
+}
+#legacySemesterDialog select { margin: .375rem 0 .875rem; }
+.semester-dialog,
+#legacySemesterNotice { overflow-wrap: anywhere; }
+.legacy-actions, .semester-dialog-actions { display: flex; flex-wrap: wrap; gap: .5rem .75rem; }
+.legacy-actions button, .semester-dialog-actions button { margin: 0; }
+#legacySemesterDialog #confirmLegacyPeriod { font-weight: 700; }
+#legacySemesterDialog #askLegacyDefer {
+    background: transparent;
+    color: inherit;
+    border: 1px solid currentColor;
+}
+#legacySemesterNotice { margin: .35rem 0 .6rem; font-size: .9rem; line-height: 1.5; }
+#legacySemesterNotice #nameLegacySemester {
+    display: inline;
+    background: transparent;
+    box-shadow: none;
+    color: var(--cor-link);
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: .15em;
+}
+#legacySemesterNotice #nameLegacySemester:hover { text-decoration-thickness: 2px; }
+body.dark-mode #legacySemesterNotice #nameLegacySemester { color: var(--cor-texto-escuro); }
+#legacySemesterDialog #legacySemesterError { margin: .875rem 0 0; font-weight: 600; }
+
+body.dark-mode .semester-dialog {
+    background: var(--cor-surface-dark);
+    border-color: var(--cor-borda-escura);
+    color: var(--cor-texto-escuro);
+}
+
+.semester-dialog form.semester-dialog-actions {
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.grades-feedback-line {
+    display: flex;
+    align-items: baseline;
+    gap: .45rem;
+    font-size: .9rem;
+}
+
+.grades-feedback-line:has(p:not(:empty)) { margin: .45rem 0; }
+.grades-feedback-line p { margin: 0; overflow-wrap: anywhere; }
+.grades-feedback-line > span { flex: none; }
+.grades-feedback-line:has([data-state="saved"]) { color: #17613a; }
+.grades-feedback-line:has([data-state="pending"]) { color: #765000; }
+.grades-feedback-line:has([data-state="info"]),
+.grades-feedback-line:has([data-state="saving"]) { color: #245c87; }
+.grades-feedback-line:has([data-state="error"]),
+.grades-field-error { color: #a12622; }
+
+body.dark-mode .grades-feedback-line:has([data-state="saved"]) { color: #9be0b5; }
+body.dark-mode .grades-feedback-line:has([data-state="pending"]) { color: #ffdb83; }
+body.dark-mode .grades-feedback-line:has([data-state="info"]),
+body.dark-mode .grades-feedback-line:has([data-state="saving"]) { color: #a9d6ff; }
+body.dark-mode .grades-feedback-line:has([data-state="error"]),
+body.dark-mode .grades-field-error { color: #ffaaa4; }
+
+.grades-feedback-line:has([data-state="saved"]) > span::before { content: "✓"; }
+.grades-feedback-line:has([data-state="pending"]) > span::before { content: "●"; }
+.grades-feedback-line:has([data-state="info"]) > span::before { content: "ℹ"; }
+.grades-feedback-line:has([data-state="error"]) > span::before { content: "!"; font-weight: 700; }
+.grades-feedback-line:has([data-state="saving"]) > span {
+    width: .85em;
+    height: .85em;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .grades-feedback-line:has([data-state="saving"]) > span { animation: grades-spinner .8s linear infinite; }
+}
+@keyframes grades-spinner { to { transform: rotate(360deg); } }
+
+#materiasContainer input[aria-invalid="true"] {
+    outline: 2px solid #b72b24;
+    outline-offset: 2px;
+}
+body.dark-mode #materiasContainer input[aria-invalid="true"] { outline-color: #ffaaa4; }
+#materiasContainer input[aria-invalid="true"]:focus-visible { outline-style: double; outline-width: 4px; }
+.grades-field-error { margin: .5rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+
 form {
     background: var(--cor-surface);
     padding: 20px 25px;
@@ -223,6 +321,102 @@ body.dark-mode .media-box h2 {
     font-weight: bold;
 }
 
+.global-average-heading {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    color: var(--cor-link);
+}
+
+.global-average-heading h2 {
+    grid-column: 2;
+}
+
+#globalAverageMenuButton {
+    position: absolute;
+    grid-column: 3;
+    inset: 0 auto auto 2px;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    min-height: 0;
+    height: 32px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+}
+
+#globalAverageMenu {
+    position: absolute;
+    z-index: 2;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: 100%;
+    padding: 4px;
+    border: 1px solid var(--cor-borda);
+    border-radius: 6px;
+    background: var(--cor-surface);
+    color: var(--cor-texto);
+    box-shadow: 0 4px 12px var(--cor-shadow);
+}
+
+#globalAverageMenu.opens-up {
+    top: auto;
+    bottom: 100%;
+}
+
+#globalAverageMenu button {
+    display: grid;
+    grid-template-columns: 1em minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 36px;
+    margin: 0;
+    padding: 6px 8px;
+    background: transparent;
+    color: inherit;
+    font-size: 0.875rem;
+    text-align: start;
+}
+
+#globalAverageMenu button[aria-checked="true"] {
+    font-weight: 600;
+}
+
+#globalAverageMenu button[aria-checked="false"] span {
+    visibility: hidden;
+}
+
+#globalAverageMenuButton:hover,
+#globalAverageMenuButton[aria-expanded="true"],
+#globalAverageMenu button:hover,
+#globalAverageMenu button:focus-visible {
+    background: var(--cor-hover);
+    box-shadow: none;
+}
+
+body.dark-mode .global-average-heading {
+    color: var(--cor-texto-escuro);
+}
+
+body.dark-mode #globalAverageMenu {
+    border-color: var(--cor-borda-escura);
+    background: var(--cor-surface-dark);
+    color: var(--cor-texto-escuro);
+    box-shadow: 0 4px 12px var(--cor-shadow-dark);
+}
+
+body.dark-mode #globalAverageMenuButton:hover,
+body.dark-mode #globalAverageMenuButton[aria-expanded="true"],
+body.dark-mode #globalAverageMenu button:hover,
+body.dark-mode #globalAverageMenu button:focus-visible {
+    background: var(--cor-hover-dark);
+}
+
 /* ========== MENSAGENS DE FEEDBACK ========== */
 .feedback {
     color: var(--cor-primaria);
@@ -240,86 +434,32 @@ body.dark-mode .feedback {
     opacity: 1;
 }
 
-/* ========== GUIA DE USO ABAIXO DA CALCULADORA ========== */
-.calculator-guide {
-    max-width: 760px;
-    margin: 40px auto 0;
-    overflow-wrap: anywhere;
-}
-
-.calculator-guide h2 {
-    color: var(--cor-link);
-    margin-bottom: 12px;
-}
-
-.calculator-guide .guide-usage-title {
-    font-size: 1.17em;
-    margin-bottom: 10px;
-}
-
-.calculator-guide h3 {
-    color: var(--cor-link);
-    margin-bottom: 10px;
-}
-
-.calculator-guide h4 {
-    margin-bottom: 8px;
-}
-
-body.dark-mode .calculator-guide h2,
-body.dark-mode .calculator-guide h3 {
-    color: var(--cor-texto-escuro);
-}
-
-.calculator-guide section + section {
-    margin-top: 28px;
-}
-
-.calculator-guide > section + section {
+#semesterAccessMsg:empty,
+#globalAverageAccessMsg:empty {
     margin-top: 0;
 }
 
-.calculator-guide p,
-.calculator-guide ul,
-.calculator-guide ol {
-    margin-bottom: 12px;
-}
-
-.calculator-guide ul,
-.calculator-guide ol {
-    padding-inline-start: 1.5rem;
-}
-
-.guide-formula {
-    font-weight: 600;
+/* ========== AJUDA DA CALCULADORA ========== */
+.calculator-help {
+    font-size: 0.9rem;
     overflow-wrap: anywhere;
 }
 
-.guide-example {
-    border-inline-start: 4px solid var(--cor-primaria);
-    background: var(--cor-input);
-    border-radius: 4px;
-    padding: 14px 18px;
-    margin: 16px 0;
+.calculator-help a {
+    color: var(--cor-link);
 }
 
-body.dark-mode .guide-example {
-    border-inline-start-color: var(--cor-primaria-clara);
-    background: var(--cor-input-escuro);
+body.dark-mode .calculator-help a {
+    color: var(--cor-texto-escuro);
 }
 
-.guide-example p:last-child {
-    margin-bottom: 0;
+.calculator-help a:focus-visible {
+    outline: 2px solid var(--cor-primaria);
+    outline-offset: 2px;
 }
 
-.guide-note {
-    border-top: 1px solid var(--cor-borda);
-    padding-top: 18px;
-    margin-top: 28px;
-}
-
-body.dark-mode .guide-note {
-    border-top-color: var(--cor-borda-escura);
+body.dark-mode .calculator-help a:focus-visible {
+    outline-color: var(--cor-texto-escuro);
 }
 
 .feedback[data-state="success"] {
@@ -340,8 +480,9 @@ body.dark-mode .feedback[data-state="error"] {
         flex-direction: column;
     }
 
-    header h1 {
+    .container > header h1 {
         font-size: 1.6rem;
+        overflow-wrap: anywhere;
     }
 
     form {
@@ -349,14 +490,14 @@ body.dark-mode .feedback[data-state="error"] {
     }
 
     .notas {
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 10px;
-        justify-content: center;
     }
 
     .notas input {
-        width: 48%;
-        min-width: 100px;
+        width: 100%;
+        min-width: 0;
     }
 
     .medias-container {
@@ -367,4 +508,10 @@ body.dark-mode .feedback[data-state="error"] {
         min-width: 100%;
     }
 
+}
+
+@media (max-width: 300px) {
+    .notas {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

@@ -22,24 +22,22 @@ const test = base.extend({
   page: async ({ page, context }, use, testInfo) => {
     const blockedProductionRequests = [];
 
-    await context.addInitScript(() => {
-      window.grecaptcha = {
-        ready(callback) {
-          callback();
-        },
-        async execute() {
-          return "cmu-e2e-emulator-token";
-        },
-      };
-    });
-
     await context.route("**/*", async route => {
       const url = new URL(route.request().url());
       const isRecaptcha =
         ["www.google.com", "www.recaptcha.net"].includes(url.hostname) &&
         url.pathname.includes("recaptcha");
 
-      if (isRecaptcha) {
+      const isAnalyticsOrAds = /(^|\.)(google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com)$/.test(url.hostname)
+        || ["firebaseinstallations.googleapis.com", "firebase.googleapis.com"].includes(url.hostname);
+
+      if (isRecaptcha || url.pathname.endsWith("/verifyRecaptcha")) {
+        blockedProductionRequests.push(url.origin + url.pathname);
+        await route.abort("blockedbyclient");
+        return;
+      }
+
+      if (isAnalyticsOrAds) {
         await route.abort("blockedbyclient");
         return;
       }

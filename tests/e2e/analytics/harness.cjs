@@ -16,7 +16,7 @@ const db = app.firestore();
 const auth = app.auth();
 
 const schema = {
-  navigation_click: { navigation_area: ["header", "auth", "main_menu", "footer"], destination: ["home", "about", "contact", "privacy", "login", "signup", "user"] },
+  navigation_click: { navigation_area: ["header", "auth", "main_menu", "footer", "calculator_help"], destination: ["home", "about", "contact", "privacy", "login", "signup", "user"] },
   calculator_start: {}, subject_add: {}, subject_remove: {},
   grade_field_used: { field_name: ["ac1", "ac2", "af", "ag", "as"] },
   as_calculation_used: {}, calculate_af: { minimum_mode: ["default", "custom"] },
@@ -29,14 +29,30 @@ const schema = {
   login_failure: { duration_ms: "duration" },
   auth_page_switch: { from_page: ["login", "signup"], to_page: ["login", "signup"] },
   logout: {}, logout_failure: {}, save_grades_attempt: {}, save_grades_unauthenticated: {},
-  save_grades: { save_type: ["first_save", "update_existing"], duration_ms: "duration" },
+  save_grades: {
+    save_type: ["first_save", "update_existing"], duration_ms: "duration",
+    save_result: ["changed", "unchanged"], subject_count_band: ["up_to_8", "9_to_11", "12"],
+  },
+  save_grades_failure: { save_failure_reason: ["no_semester", "validation", "conflict", "technical"] },
+  account_feature_blocked: { feature: ["semester_selector", "global_average"] },
+  academic_limit_reached: {
+    limit_type: ["subjects_guest", "subjects_signed_in", "semesters_signed_in"], result: ["reached", "blocked"],
+  },
+  semester_created: { creation_mode: ["automatic", "manual"], semester_count_band: ["one", "multiple", undefined] },
+  global_average_mode_changed: { mode: ["complete_only", "include_current"] },
+  legacy_semester_prompt_view: {}, legacy_semester_warning_view: {},
+  legacy_semester_deferred: {}, legacy_semester_identify_attempt: {},
+  legacy_semester_identified: { migration_source: ["initial_prompt", "warning_return", "semester_selector"] },
   profile_update_attempt: {}, update_profile: {}, minimum_grade_preference_changed: {},
   not_found_recovery_click: {},
   recaptcha_failure: { operation: ["login", "signup"], failure_type: ["rejected", "timeout", "unavailable", "unknown"] },
   firestore_permission_denied: { operation: ["load_semester", "save_semester", "update_profile"] },
   network_failure: { operation: ["login", "signup", "load_semester", "save_semester", "update_profile"], failure_type: ["offline", "timeout", "connection", "unknown"] },
   javascript_action_failure: { operation: ["login", "signup", "load_semester", "save_semester", "update_profile", "calculate_af"] },
-  semester_load_performance: { duration_ms: "duration", result: ["success", "failure"] },
+  semester_load_performance: {
+    duration_ms: "duration", result: ["success", "failure"],
+    load_source: ["initial", "manual_switch", "after_create", undefined],
+  },
 };
 const titles = {
   "/index.html": "Início", "/sobre.html": "Sobre", "/contato.html": "Contato",
@@ -58,12 +74,7 @@ function proxyModule(kind) {
         if (fault.type === 'TypeError') throw new TypeError('CMU_PRIVATE_ERROR_CANARY');
         throw Object.assign(new Error('CMU_PRIVATE_ERROR_CANARY'), {code: fault.code});
       }
-      const result = await sdk.${method}(...args);
-      ${method === "getDocsFromServer" ? `if (window.__saveBarrier && result.empty) {
-        delete window.__saveBarrier;
-        await fetch('/__analytics_e2e__/save-barrier');
-      }` : ""}
-      return result;
+      return sdk.${method}(...args);
     }`).join("\n")}`;
 }
 
@@ -81,18 +92,13 @@ const test = base.extend({
     }
     await context.addInitScript(() => {
       try { localStorage.setItem("cmu_analytics_notice_dismissed", "true"); } catch { /* about:blank has no storage */ }
-      window.grecaptcha = { ready: callback => callback(), execute: async () => "CMU_PRIVATE_RECAPTCHA_CANARY" };
     });
     page.on("pageerror", error => errors.push(error.message));
     context.on("page", other => other.on("pageerror", error => errors.push(error.message)));
-    const saveBarrier = [];
     await context.route("**/*", async route => {
       const request = route.request(), url = new URL(request.url());
       const local = ["127.0.0.1", "localhost"].includes(url.hostname);
-      if (local && url.pathname === "/__analytics_e2e__/save-barrier") {
-        saveBarrier.push(route);
-        if (saveBarrier.length === 2) await Promise.all(saveBarrier.splice(0).map(item => item.fulfill({ status: 204 })));
-      } else if (/\/g\/collect$/.test(url.pathname)) {
+      if (/\/g\/collect$/.test(url.pathname)) {
         const baseParams = Object.fromEntries(url.searchParams);
         
         const lines = (request.postData() || "").split(/\r?\n/);
@@ -112,7 +118,8 @@ const test = base.extend({
 
           await route.abort();
         } else {
-          await route.continue();
+          // Observe the SDK payload without sending synthetic events to Google.
+          await route.fulfill({ status: 204 });
         }
       } else if (url.hostname === "firebase.googleapis.com") {
         await route.fulfill({ json: { appId: "1:833565327154:web:58eee68ac5b81fdb71612b", measurementId: MEASUREMENT } });
@@ -133,6 +140,9 @@ const test = base.extend({
         let source = await response.text();
         for (const kind of ["auth", "firestore", "analytics"]) source = source.replaceAll(`${SDK}firebase-${kind}.js`, `/__analytics_e2e__/${kind}.js`);
         await route.fulfill({ response, body: source });
+      } else if (url.pathname.endsWith("/verifyRecaptcha") ||
+        (["www.google.com", "www.recaptcha.net"].includes(url.hostname) && url.pathname.includes("recaptcha"))) {
+        forbidden.push(url.origin + url.pathname); await route.abort();
       } else if (local) {
         if (![5000, 5001, 8080, 9099].includes(Number(url.port))) {
           forbidden.push(url.origin); await route.abort();
@@ -140,8 +150,6 @@ const test = base.extend({
       } else if (request.method() === "GET" &&
         ["www.gstatic.com", "www.googletagmanager.com", "fonts.googleapis.com", "fonts.gstatic.com"].includes(url.hostname)) {
         await route.continue();
-      } else if (["www.google.com", "www.recaptcha.net"].includes(url.hostname) && url.pathname.includes("recaptcha")) {
-        await route.fulfill({ contentType: "text/javascript", body: "/* reCAPTCHA simulated locally */" });
       } else if (url.hostname === "pagead2.googlesyndication.com" && url.pathname === "/pagead/js/adsbygoogle.js") {
         // Existing independent advertising script is outside the Analytics audit.
         await route.fulfill({ contentType: "text/javascript", body: "/* ads disabled in E2E */" });

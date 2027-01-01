@@ -18,7 +18,7 @@ function loadValidation() {
     .replaceAll("export const ", "const ")
     .replaceAll("export class ", "class ")
     .replaceAll("export function ", "function ");
-  source += "\nglobalThis.testApi = { validateMateriaElement, MateriaValidationError };";
+  source += "\nglobalThis.testApi = { validateMateriaElement, MateriaValidationError, academicSnapshot, displayedAcademicSnapshot };";
 
   const context = {};
   vm.runInNewContext(source, context);
@@ -47,7 +47,7 @@ function materiaElement({ nome = "Cálculo", notas = {}, badInput = {} } = {}) {
   };
 }
 
-const { validateMateriaElement, MateriaValidationError } = loadValidation();
+const { validateMateriaElement, MateriaValidationError, academicSnapshot, displayedAcademicSnapshot } = loadValidation();
 
 test("valida nome e preserva caracteres especiais literalmente", () => {
   const nome = `\"><script>window.x=1</script>&'`;
@@ -100,4 +100,25 @@ test("aceita os limites zero e dez", () => {
 
   assert.equal(result.ac1, 0);
   assert.equal(result.ac2, 10);
+});
+
+test("compara as notas exibidas com o conteúdo persistível, distinguindo zero, vazio e entrada inválida", () => {
+  const snapshot = row => displayedAcademicSnapshot({ querySelectorAll: () => [materiaElement(row)] });
+  const saved = academicSnapshot([{ id: "id-legado", nome: "Cálculo", ac1: 0, af: null, media: 9 }]);
+  assert.equal(snapshot({ notas: { ac1: "0.00" } }), saved);
+  assert.notEqual(snapshot({ nome: "Física", notas: { ac1: "0" } }), saved);
+  assert.notEqual(snapshot({}), saved);
+  assert.notEqual(snapshot({ badInput: { materia1_nota1: true } }), snapshot({}));
+});
+
+test("erro contextual identifica o campo e reconhece quando é corrigido", () => {
+  assert.throws(() => validateMateriaElement(materiaElement({ notas: { ac1: "11" } }), 1), error => {
+    assert.equal(error.input.value, "11");
+    assert.equal(error.isValid(), false);
+    error.input.value = "0";
+    assert.equal(error.isValid(), true);
+    error.input.value = "";
+    assert.equal(error.isValid(), true);
+    return true;
+  });
 });
