@@ -4,8 +4,8 @@
 
 - [`public/`](../public/) contém todo o frontend. `firebase/` inicializa os SDKs, `firestore/` integra os dados acadêmicos e `js/` implementa cálculos, autenticação, perfil e interação. Vercel serve as páginas e os módulos estáticos. Firebase Hosting é usado no ambiente local.
 - [`functions/`](../functions/) contém o backend. Firebase Cloud Functions executa na região `southamerica-east1` com Node.js 22. Cloud Firestore persiste os dados e Identity Platform protege o login por e-mail e senha. O navegador usa Firebase App Check fora de localhost.
-- [`scripts/`](../scripts/) contém a ferramenta administrativa de proteção nativa do Auth. Execute procedimentos administrativos apenas no ambiente autorizado. [Administração do Auth](CMU-Etapa-5.2-Administracao-Auth.md)
-- O Firebase Analytics envia eventos ao GA4 nas propriedades separadas de Development e Production. O AdSense tem integração própria na página inicial. [Referência técnica de Analytics](Google-Analytics-Referencia-Tecnica.md)
+- [`scripts/`](../scripts/) contém a ferramenta administrativa de proteção nativa do Auth. Execute procedimentos administrativos apenas no ambiente autorizado. [Administração do Auth](CMU-Seguranca.md#administração-do-auth)
+- O Firebase Analytics envia eventos ao GA4 nas propriedades separadas de Development e Production. O AdSense tem integração própria na página inicial. [Referência técnica de Analytics](CMU-Analytics.md)
 
 ## Modelo de dados e autorização
 
@@ -18,7 +18,7 @@
 | `usuarios/{uid}/medias/{id}` | Média geral do semestre, indicador de conclusão e, quando aplicável, registro de média legada. |
 | `accountDeletions/{uid}` | Marcador privado e estado da limpeza de conta, usados para bloquear gravações e coordenar a retomada. |
 
-As Rules concedem leitura acadêmica apenas para o UID autenticado e vedam as gravações acadêmicas diretas. As Functions usam o UID verificado e o Admin SDK para escrever. No cadastro, o backend garante o perfil privado e o cliente completa o perfil principal sob as Rules. A exclusão exige autenticação recente. [Segurança](CMU-Etapa-5-Seguranca.md) · [Rules](../firestore.rules)
+As Rules concedem leitura acadêmica apenas para o UID autenticado e vedam as gravações acadêmicas diretas. As Functions usam o UID verificado e o Admin SDK para escrever. No cadastro, o backend garante o perfil privado e o cliente completa o perfil principal sob as Rules. A exclusão exige autenticação recente. [Segurança](CMU-Seguranca.md) · [Rules](../firestore.rules)
 
 | Function | Tipo | Responsabilidade |
 | --- | --- | --- |
@@ -61,4 +61,4 @@ Use Node.js 22 para Functions, npm e Firebase CLI. A raiz declara Node.js 24 no 
 
 Em localhost, o SDK usa o projeto `testes-3f44e` nos emuladores. O filtro `v3-flows.spec.js` executa os 43 cenários funcionais versionados, mesmo em cópias com testes locais de aprendizado. Use somente dados sintéticos e uma instância isolada. O E2E funcional limpa Auth e Firestore locais no início. O projeto padrão do CLI em `.firebaserc` é o de produção. Passe `--project testes-3f44e` no comando de emuladores. As suítes esperam portas fixas em loopback, com Hosting 5000, Functions 5001, Firestore 8080 e Auth 9099. Integrações com CDN e Google Tag exigem acesso aos seus arquivos públicos.
 
-Apenas o domínio público canônico ativa a configuração de produção do frontend. Localhost e previews previstos usam a configuração Development, com emulação automática em localhost. O E2E usa as Rules locais e cobre perfis reais do Auth Emulator. O Analytics observa eventos e intercepta o transporte para GA4. Emuladores não reproduzem a decisão de risco real do reCAPTCHA, a entrega de e-mail, IAM, cobrança nem o comportamento do ingresso gerenciado. [Testes de Analytics](Google-Analytics-Testes-E2E.md) · [Validação manual](CMU-Publicacao-e-Recuperacao.md#validação-manual)
+Apenas o domínio público canônico ativa a configuração de produção do frontend. Localhost e previews previstos usam a configuração Development, com emulação automática em localhost. O E2E usa as Rules locais e cobre perfis reais do Auth Emulator. O Analytics observa eventos e intercepta o transporte para GA4. Emuladores não reproduzem a decisão de risco real do reCAPTCHA, a entrega de e-mail, IAM, cobrança nem o comportamento do ingresso gerenciado. [Testes de Analytics](CMU-Analytics.md#testes-de-analytics) · [Validação manual](CMU-Publicacao-e-Recuperacao.md#validação-manual)

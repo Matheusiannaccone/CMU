@@ -6,7 +6,7 @@ CMU (Calculadora de Médias Universitárias) is a Firebase web application.
 
 Current release candidate: V3.1.3.
 
-Read the original V3 roadmap and versioning documents for historical product decisions. Use [CMU-Arquitetura.md](Docs/CMU-Arquitetura.md) and [CHANGELOG.md](CHANGELOG.md) for the current behavior and [CMU-Publicacao-e-Recuperacao.md](Docs/CMU-Publicacao-e-Recuperacao.md) for the release procedure and open items.
+Read [CMU-Roadmap.md](Docs/CMU-Roadmap.md) for product priorities and versioning. Use [CMU-Arquitetura.md](Docs/CMU-Arquitetura.md) and [CHANGELOG.md](CHANGELOG.md) for the current behavior and [CMU-Publicacao-e-Recuperacao.md](Docs/CMU-Publicacao-e-Recuperacao.md) for the release procedure and open items.
 
 ## Current architecture
 

@@ -1,6 +1,8 @@
-# CMU V3.1.3 — Segurança
+# CMU — Segurança
 
-## 5.1 — Runtime das Functions
+[Auth](#proteção-nativa-do-auth) · [Administração do Auth](#administração-do-auth) · [App Check](#app-check) · [Monitoramento e faturamento](#limites-operacionais-monitoramento-e-faturamento)
+
+## Runtime das Functions
 
 O runtime do backend é declarado em `functions/package.json` e reproduzido no arquivo de dependências travadas. Use Node.js 22 para executar os testes e uma versão atual do Firebase CLI com suporte a `nodejs22` em ambas as gerações. A configuração `firebase.json` seleciona a pasta `functions` e deixa o runtime ser determinado pelo manifesto.
 
@@ -10,9 +12,9 @@ Para testar localmente, use `node --test tests/unit/*.test.cjs functions/test/*.
 
 O cronograma oficial registra a retirada do Node.js 20 em 30 de outubro de 2026. Para uma recuperação em ambiente publicado, reaplique a última versão funcional do código sobre um runtime suportado. [Runtimes suportados](https://docs.cloud.google.com/functions/docs/runtime-support) · [Opções de runtime do Firebase](https://firebase.google.com/docs/functions/manage-functions)
 
-## 5.2 — Proteção nativa do Auth
+## Proteção nativa do Auth
 
-Para consultar o estado do provedor, preparar a ativação e comparar o teste no Spark com a homologação completa, consulte o [roteiro administrativo do Auth](CMU-Etapa-5.2-Administracao-Auth.md).
+Para consultar o estado do provedor ou alterar sua política em ambiente autorizado, siga a [administração do Auth](#administração-do-auth).
 
 O SDK Web 11.0.1 obtém a configuração nativa ao autenticar. Login e cadastro chamam o Firebase Auth diretamente. As recusas nativas reconhecidas têm mensagem em português e reutilizam `recaptcha_failure` no cadastro e no login. A reautenticação apresenta a mesma mensagem sem atribuir a falha a um formulário de cadastro ou login.
 
@@ -30,9 +32,9 @@ As [Rules](../firestore.rules) limitam a leitura de perfil, semestres, matérias
 
 A retirada de `verifyRecaptcha` economiza uma chamada ao backend do CMU por tentativa normal. [Integração do Identity Platform](https://docs.cloud.google.com/identity-platform/docs/recaptcha-enterprise) · [Enumeração de e-mails](https://docs.cloud.google.com/identity-platform/docs/admin/email-enumeration-protection) · [Códigos do SDK Web](https://firebase.google.com/docs/reference/js/auth#autherrorcodes)
 
-## 5.3 — App Check
+## App Check
 
-As callables acadêmicas `createSemester`, `saveSemesterGrades` e `migrateLegacySemester` usam a opção nativa `enforceAppCheck`, controlada pela variável de ambiente `CMU_APP_CHECK_ACADEMICO`. A callable `syncEmail` usa `CMU_APP_CHECK_PERFIL`, que pode ser ativada depois da validação de login e conclusão de cadastro. Cada variável precisa valer exatamente `true` para ativar a exigência fora do emulador. A autorização por UID continua sendo aplicada pelos handlers. O frontend inicializa o provedor reCAPTCHA v3 fora de localhost. O enforcement nas callables foi adiado pelo proprietário. A configuração de enforcement do Firestore no console ainda deve ser conferida separadamente. Os passos abaixo são referência administrativa futura.
+As callables acadêmicas `createSemester`, `saveSemesterGrades` e `migrateLegacySemester` usam a opção nativa `enforceAppCheck`, controlada pela variável de ambiente `CMU_APP_CHECK_ACADEMICO`. A callable `syncEmail` usa `CMU_APP_CHECK_PERFIL`, que pode ser ativada depois da validação de login e conclusão de cadastro. Cada variável precisa valer exatamente `true` para ativar a exigência fora do emulador. A autorização por UID continua sendo aplicada pelos handlers. O frontend inicializa o provedor reCAPTCHA v3 fora de localhost. O enforcement nas callables foi adiado pelo proprietário. Confira no console a exigência em cada serviço, como Firestore e Authentication, separadamente das callables. Os passos abaixo são referência administrativa futura.
 
 1. No Firebase Console de cada projeto, abra **App Check → Apps** e confira o cadastro da app Web, o provedor reCAPTCHA v3, os domínios autorizados, o TTL e o limiar do score. Em **APIs**, acompanhe as requisições verificadas, ausentes e inválidas do Firestore. Nas callables, use os registros estruturados de verificação e o campo `jsonPayload.verifications.app` emitido pelo SDK.
 2. Depois de validar o tráfego legítimo em homologação, aplique enforcement no Firestore pelo console. Confirme leitura e gravação do próprio usuário, negação de acesso de terceiros e funcionamento em navegadores e redes representativas.
@@ -41,7 +43,7 @@ As callables acadêmicas `createSemester`, `saveSemesterGrades` e `migrateLegacy
 
 `deleteAccount` continua protegido por reautenticação, revogação e recência. Os gatilhos recebem eventos internos. A atestação pode rejeitar parte do tráfego automatizado sem adicionar operações Firestore ao caminho normal. Solicitações feitas por clientes atestados ainda exigem monitoramento de volume. [Configuração das callables](https://firebase.google.com/docs/app-check/cloud-functions) · [Métricas das callables](https://firebase.google.com/docs/app-check/monitor-functions-metrics) · [Enforcement por produto](https://firebase.google.com/docs/app-check/enable-enforcement) · [Parâmetros de configuração](https://firebase.google.com/docs/functions/config-env)
 
-## 5.4 — Limites operacionais, monitoramento e faturamento
+## Limites operacionais, monitoramento e faturamento
 
 ### Como dimensionar as Functions
 
@@ -73,7 +75,7 @@ Para verificar os alertas, use séries e notificações de teste ou operações 
 
 Se um ajuste causar indisponibilidade, reverta apenas o limite alterado para o último valor validado e confira a recuperação das latências, filas e exclusões. Ajustes de painéis e alertas podem ser removidos individualmente no console após confirmar o restabelecimento da cobertura operacional. [Cloud Monitoring e preços](https://cloud.google.com/products/observability/pricing) · [Alertas de orçamento](https://firebase.google.com/docs/projects/billing/budget-alerts) · [Spend caps do Firebase](https://firebase.google.com/docs/projects/billing/spend-caps)
 
-## 5.5 — Salvamentos repetidos e leituras legadas
+## Salvamentos repetidos e leituras legadas
 
 O formulário guarda em memória o último envio confirmado para aquele contexto de semestre. A comparação inclui a revisão, os IDs das matérias e os valores validados para persistência. Clicar novamente com o mesmo conteúdo confirma localmente que as notas estão atualizadas. Cada clique desse tipo evita uma invocação e, no modelo atual, até 15 leituras de um semestre de 12 matérias. O clique ainda é medido e `save_grades` continua reservado à confirmação da Function.
 
@@ -82,3 +84,62 @@ Cada novo envio substitui o estado confirmado por uma tentativa pendente. Se a r
 Para conferir, salve um semestre sintético e repita o clique observando a aba Rede. Em seguida, altere uma nota, simule perda da resposta após a gravação e repita o envio. Verifique o reaproveitamento da solicitação e confirme que voltar ao conteúdo anterior após um envio sem resposta passa pela checagem de revisão.
 
 Na média global, o cliente já reutiliza as matérias do semestre carregado e consulta matérias adicionais quando uma média antiga identificada não indica se está completa. A identificação de um legado ainda lê semestres para comparar períodos normalizados e lê todas as matérias daquele legado para recalcular. Aplicar os limites de novos registros a essas consultas pode ocultar duplicatas antigas ou alterar médias. As consultas foram mantidas após a avaliação, sem truncar dados ou acrescentar leituras e escritas. Revise paginação ou processamento em lotes somente se houver volume legado relevante.
+
+## Administração do Auth
+
+O script `scripts/recaptcha-auth.cjs` consulta a configuração de autenticação de um projeto indicado explicitamente. A saída mostra a modalidade do Auth, o estado do provedor de e-mail, se a configuração exige senha, os modos do reCAPTCHA por provedor e os indicadores de proteção por telefone. A lista `managedRules` mostra os valores de `action` e `endScore` de cada regra. O script omite chaves e tokens. [Consulta da configuração](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v2/projects/getConfig)
+
+### Pré-requisitos e permissões
+
+- Use Node.js 22, as dependências já declaradas na pasta `functions` e o Google Cloud CLI para autenticação local. Execute `npm ci --prefix functions` se as dependências ainda não estiverem instaladas.
+- Use Application Default Credentials (ADC) com uma identidade pessoal autorizada ou impersonação aprovada. Conceda `firebaseauth.configs.get` para consulta e também `firebaseauth.configs.update` para alterações. Prefira permissões restritas a esse projeto. Os papéis predefinidos `roles/firebaseauth.viewer` e `roles/firebaseauth.admin` incluem, respectivamente, acesso de leitura e de administração mais amplo. A identidade também precisa de `serviceusage.services.use` no projeto usado para quota, que o script fixa no destino explícito. O ADC local fica fora do repositório. [ADC](https://docs.cloud.google.com/docs/authentication/provide-credentials-adc) · [IAM do Firebase Auth](https://docs.cloud.google.com/iam/docs/roles-permissions/firebaseauth)
+- Para ativar a integração, aguarde autorização para confirmar ou fazer o upgrade para Firebase Authentication com Identity Platform, habilitar a API reCAPTCHA Enterprise (`recaptchaenterprise.googleapis.com`), conferir a API Identity Toolkit, o agente de serviço do Identity Platform com `roles/identitytoolkit.serviceAgent` e os domínios Web autorizados. O operador que provisiona APIs e IAM precisa das permissões administrativas correspondentes. O SDK Web 11.0.1 usado no CMU supera o mínimo de 9.20.0 documentado para e-mail e senha. [Pré-requisitos oficiais](https://docs.cloud.google.com/identity-platform/docs/recaptcha-enterprise)
+- Use as chaves gerenciadas pelo Identity Platform. Sem `--bloquear-ate`, a máscara da API permite alterar apenas `recaptchaConfig.emailPasswordEnforcementState`. A opção explícita `--bloquear-ate` pode atualizar também `recaptchaConfig.managedRules`. Domínios, provedores, modos de telefone e SMS Defense ficam fora da atualização. [Máscara de atualização](https://docs.cloud.google.com/identity-platform/docs/reference/rest/v2/projects/updateConfig)
+
+### Política inicial de pontuação
+
+O verificador legado rejeitava scores **menores que 0,7**. O corte abaixo é uma referência de comparação para homologação. A retirada do verificador preserva a política já configurada no Identity Platform. Na API administrativa, `managedRules` contém intervalos com `endScore` **inclusivo** e admite valores de 0 a 1 em décimos. Para reproduzir o corte numérico na escala discreta, configure `BLOCK` até **0,6**. Usar `endScore: 0.7` incluiria o próprio 0,7 no bloqueio. A referência do Admin SDK para `endScore` descreve a direção oposta. Esta orientação segue a definição explícita da API administrativa para o intervalo e o exemplo de bloqueio de scores baixos no guia da integração. [API administrativa do Identity Platform](https://docs.cloud.google.com/identity-platform/docs/reference/rpc/google.cloud.identitytoolkit.admin.v2#recaptchamanagedrule) · [Referência do Admin SDK](https://firebase.google.com/docs/reference/admin/node/firebase-admin.auth.recaptchamanagedrule) · [Guia de integração](https://docs.cloud.google.com/identity-platform/docs/recaptcha-enterprise)
+
+O reCAPTCHA v3 e o Enterprise usam a mesma direção de risco, de 0 para alto risco a 1 para menor risco. O Enterprise documenta até 11 níveis. Antes da revisão de segurança disparada pela adição de faturamento, estão disponíveis 0,1, 0,3, 0,7 e 0,9. Nessa escala reduzida, a regra até 0,6 cobre 0,1 e 0,3. Os scores são produzidos por chaves e fluxos diferentes, portanto valide a distribuição e os vereditos em `AUDIT` antes de aplicar bloqueio. [Scores v3](https://developers.google.com/recaptcha/docs/v3) · [Escala Enterprise](https://docs.cloud.google.com/recaptcha/docs/interpret-assessment-website)
+
+A API confirma que `managedRules` é compartilhada entre os provedores da configuração do projeto ou tenant. O script opera na configuração do projeto. Ele recusa alterações da lista quando detecta proteção de telefone ativa, estado de telefone desconhecido ou SMS Defense. Também preserva listas com vários intervalos ou ações diferentes de `BLOCK`, que precisam de revisão própria. Uma regra única `BLOCK` pode ser substituída ou removida com confirmação explícita. [Regras compartilhadas e configuração de telefone](https://docs.cloud.google.com/identity-platform/docs/reference/rpc/google.cloud.identitytoolkit.admin.v2#recaptchaconfig)
+
+### Comandos manuais
+
+Use os comandos na raiz do repositório. Substitua `ID_DO_PROJETO_TESTES` pelo ID exibido no console, e confira a identidade do ADC antes de iniciar. O exemplo usa um projeto de teste autorizado. Para produção, consulte primeiro a configuração efetiva e confirme o destino.
+
+```powershell
+gcloud auth application-default login
+$projetoCmu = 'ID_DO_PROJETO_TESTES'
+node scripts/recaptcha-auth.cjs --projeto $projetoCmu
+```
+
+Guarde o modo e a lista de regras mostrados na consulta. Execute alterações individualmente, em um terminal interativo, somente com autorização. A confirmação exige o projeto, o modo e a política. Os comandos a seguir exemplificam uma transição em homologação. Para produção, use o modo e as regras previstos na mudança autorizada.
+
+```powershell
+node scripts/recaptcha-auth.cjs --projeto $projetoCmu --modo AUDIT --bloquear-ate 0.6
+node scripts/recaptcha-auth.cjs --projeto $projetoCmu --modo ENFORCE
+```
+
+Comece em `AUDIT`, que coleta avaliações sem bloquear por essa política. Revise vereditos e erros de token no Identity Platform em uma janela representativa. Use `ENFORCE` após validar a política em homologação, inclusive o comportamento no corte de 0,7, com contas sintéticas e navegadores nos domínios autorizados. O segundo comando mantém a lista consultada e a inclui na confirmação. Confira `BLOCK` até 0,6 antes de confirmar.
+
+Para recuar de `ENFORCE` mantendo a política em observação, execute `node scripts/recaptcha-auth.cjs --projeto $projetoCmu --modo AUDIT`. Se o estado anterior registrado era de proteção desativada e lista vazia, o comando correspondente é `node scripts/recaptcha-auth.cjs --projeto $projetoCmu --modo OFF --bloquear-ate nenhuma`. Se o estado anterior já tinha uma regra única, informe o `endScore` anterior com `--bloquear-ate` e o modo registrado com `--modo`. Chaves gerenciadas, APIs e upgrade do Auth têm ciclos próprios e precisam de revisão administrativa separada.
+
+O script consulta novamente antes de gravar e após o PATCH. A segunda consulta reduz a janela de concorrência, mas a API usada aqui não oferece uma precondição de versão na gravação. Coordene mudanças administrativas do mesmo campo. Se a resposta de escrita se perder ou o estado retornado divergir, consulte novamente antes de repetir. Um teste aprovado no emulador não confirma o provisionamento da integração, as permissões, os domínios ou a política de score.
+
+### O que pode ser validado no Spark
+
+**O projeto Testes pode ser candidato a homologar o Auth nativo mantendo o Spark.** Consulte as cotas de usuários ativos e de avaliações aplicáveis ao projeto antes de homologar no Spark. A integração de e-mail e senha não depende de Functions publicadas. A disponibilidade efetiva da API e o provisionamento das chaves no projeto Testes ainda precisam ser conferidos após autorização. Se o console ou a API exigir faturamento para o projeto, interrompa a ativação e revise o requisito exibido. [Firebase Auth no Spark](https://firebase.google.com/docs/auth) · [Cotas do reCAPTCHA](https://docs.cloud.google.com/recaptcha/quotas)
+
+| Validação | Ambiente necessário |
+| --- | --- |
+| Seleção do projeto, confirmação, máscara, preservação de campos e erros administrativos | Testes locais com respostas simuladas. Use `node --test tests/unit/recaptcha-auth-admin.test.cjs`. |
+| Emissão de avaliações, score, vereditos, domínios autorizados e rejeição do Auth em `ENFORCE` | Serviços reais do Identity Platform e reCAPTCHA. Use contas sintéticas e um cliente de homologação isolado que chame o Auth pelo SDK Web sem depender do verificador legado. O emulador não assegura esse comportamento. |
+| Cadastro e login completos nas telas atuais, sincronização de e-mail e exclusão com as Functions reais | Ambiente com as Functions do CMU publicadas, o que exige **Blaze**. O projeto Testes informado não possui essas Functions. Os emuladores cobrem o fluxo funcional e a integração de serviços simulados. |
+
+Um registro administrativo anterior apontava enforcement do App Check para Firestore e Authentication em produção. Confirme o estado atual de cada serviço no console. Ele exige atestação do app nas APIs desses serviços. A política reCAPTCHA do Identity Platform avalia a operação de e-mail e senha no Auth e aplica seu próprio modo. Em produção, uma recusa de App Check pode acontecer antes de qualquer avaliação nativa. Em Testes, sem App Check informado, use métricas do Identity Platform para atribuir a recusa à política correta. [Firebase App Check](https://firebase.google.com/docs/app-check) · [Auth Emulator](https://firebase.google.com/docs/emulator-suite/connect_auth) · [Publicação de Functions](https://firebase.google.com/docs/functions/get-started)
+
+### Custos potenciais
+
+- No Spark, acompanhe as cotas diárias de Auth e mensais de avaliações. A falta de faturamento pode impedir novas avaliações quando a cota gratuita se esgotar. Cadastro, login e a medição em `AUDIT` podem consumir avaliações.
+- Em um projeto com faturamento, confirme as franquias, tarifas e SKUs do Identity Platform e do reCAPTCHA antes de ampliar o tráfego. [Preços do Identity Platform](https://cloud.google.com/identity-platform/pricing) · [Preços do reCAPTCHA](https://cloud.google.com/security/products/recaptcha)

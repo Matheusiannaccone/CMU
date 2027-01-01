@@ -24,7 +24,7 @@ Aplicação web gratuita e independente para calcular, acompanhar e entender mé
 | [firestore.rules](firestore.rules) e [firebase.json](firebase.json) | Controle de acesso, ambiente local, Hosting Emulator e configuração do Firebase. |
 | [tests/](tests/) e [functions/test/](functions/test/) | Suítes Node.js, Playwright e cenários integrados aos emuladores. |
 
-O Firebase Auth identifica a conta. O Firestore limita as leituras ao proprietário e reserva as escritas acadêmicas às Functions. Login e cadastro usam a proteção nativa do reCAPTCHA Enterprise via Identity Platform. O App Check está integrado no navegador e tem controles separados de enforcement. [Segurança e estado da configuração](Docs/CMU-Etapa-5-Seguranca.md)
+O Firebase Auth identifica a conta. O Firestore limita as leituras ao proprietário e reserva as escritas acadêmicas às Functions. Login e cadastro usam a proteção nativa do reCAPTCHA Enterprise via Identity Platform. O App Check está integrado no navegador e tem controles separados de enforcement. [Segurança e estado da configuração](Docs/CMU-Seguranca.md)
 
 ## Desenvolvimento local
 
@@ -50,10 +50,10 @@ Use Node.js 22 para executar o backend e os emuladores de Functions. O manifesto
 ## Documentação
 
 - [Arquitetura, regras de negócio e desenvolvimento](Docs/CMU-Arquitetura.md)
-- [Segurança](Docs/CMU-Etapa-5-Seguranca.md) e [administração do Auth](Docs/CMU-Etapa-5.2-Administracao-Auth.md)
+- [Segurança e administração do Auth](Docs/CMU-Seguranca.md)
 - [Publicação, recuperação e pendências aceitas](Docs/CMU-Publicacao-e-Recuperacao.md)
-- [Analytics — referência técnica](Docs/Google-Analytics-Referencia-Tecnica.md), [configuração](Docs/Google-Analytics-Configuracao-das-Propriedades.md), [testes](Docs/Google-Analytics-Testes-E2E.md) e [avaliação preliminar de legítimo interesse](Docs/Google-Analytics-Avaliacao-de-Legitimo-Interesse.md)
-- [Changelog](CHANGELOG.md) e [planejamento histórico da V3](Docs/CMU_V3_Roadmap_de_Alteracoes.txt)
+- [Analytics — coleta, configuração e testes](Docs/CMU-Analytics.md) e [avaliação preliminar de legítimo interesse](Docs/Google-Analytics-Avaliacao-de-Legitimo-Interesse.md)
+- [Changelog](CHANGELOG.md) e [roadmap](Docs/CMU-Roadmap.md)
 
 As próximas melhorias registradas incluem preservar médias históricas e rascunhos, avaliar a inicialização antecipada do reCAPTCHA e a exigência de App Check nas Functions, e confirmar o parser HTTP gerenciado. [Pendências aceitas](Docs/CMU-Publicacao-e-Recuperacao.md#pendências-aceitas)
 
