@@ -12,6 +12,8 @@ O cronograma oficial registra a retirada do Node.js 20 em 30 de outubro de 2026.
 
 ## 5.2 — Proteção nativa do Auth
 
+Para consultar o estado do provedor, preparar a ativação e comparar o teste no Spark com a homologação completa, consulte o [roteiro administrativo do Auth](CMU-Etapa-5.2-Administracao-Auth.md).
+
 O SDK Web 11.0.1 já suporta a integração para e-mail e senha e obtém a configuração nativa ao autenticar. Os formulários continuam exigindo a aprovação de `verifyRecaptcha`. As recusas nativas reconhecidas têm mensagem em português e reutilizam `recaptcha_failure` no cadastro e no login. A reautenticação apresenta a mesma mensagem sem atribuir a falha a um formulário de cadastro ou login.
 
 1. Em homologação, confirme o plano e as cotas de avaliações e de usuários ativos. Com autorização para mudanças no console, habilite Firebase Authentication com Identity Platform, a API reCAPTCHA Enterprise, a conta de serviço da integração e os domínios autorizados. Use as chaves gerenciadas pelo Identity Platform.
