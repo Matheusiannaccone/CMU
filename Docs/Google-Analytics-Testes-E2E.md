@@ -13,9 +13,9 @@ As análises implementadas abrangem:
 - Qualidade: recuperação da 404, falhas classificadas do reCAPTCHA, permissão Firestore, rede e erros nativos de JavaScript que interrompem ações. Não existe captura global indiscriminada de erros.
 - Desempenho: `duration_ms` em login, falha de login, salvamento confirmado e carregamento de semestre com sucesso/falha. Usa `performance.now()`, mínimo de 100 ms e arredondamento em intervalos de 100 ms.
 
-O catálogo atual contém **44 eventos personalizados**. As cinco jornadas históricas preservam a cobertura dos 34 eventos originais. A jornada da Etapa 6 acrescenta interesse, limites, criação manual e automática, origem do carregamento, modalidades e resultado do salvamento. A jornada da Etapa 6.1 verifica os cinco eventos de identificação de semestres antigos, os três valores de `migration_source`, a falha de comunicação e a oposição à coleta. Consulte a [referência técnica](Google-Analytics-Referencia-Tecnica.md) e o [roteiro da Etapa 6.1](CMU-Etapa-6.1-Validacao.md).
+O catálogo atual contém **44 eventos personalizados**. As cinco jornadas históricas preservam a cobertura dos 34 eventos originais. A jornada da Etapa 6 acrescenta interesse, limites, criação manual e automática, origem do carregamento, modalidades e resultado do salvamento. A jornada da Etapa 6.1 verifica os cinco eventos de identificação de semestres antigos, os três valores de `migration_source`, a falha de comunicação e a oposição à coleta. Consulte a [referência técnica](Google-Analytics-Referencia-Tecnica.md).
 
-## Jornadas históricas e Etapa 6
+## Jornadas
 
 Cada teste recebe um contexto novo do navegador, com armazenamento e cookies isolados. As segundas abas das jornadas 1 e da Etapa 6 representam outros clientes da mesma pessoa. A jornada adicional usa uma resposta perdida após uma gravação no emulador para conferir a confirmação idempotente e uma lista de semestres desatualizada para observar a recusa do 21º.
 
@@ -27,9 +27,11 @@ Cada teste recebe um contexto novo do navegador, com armazenamento e cookies iso
 | 4 | Não | Chega por link externo, usa calculadora, AS e AF, tenta salvar e recebe o bloqueio anônimo. |
 | 5 | Não | Chega com campanha rejeitada, navega pelas páginas institucionais, começa o cadastro e sai sem submeter. |
 
+Além das cinco jornadas históricas, há uma de identificação legada, uma de alteração de e-mail e uma de limites, média global, concorrência e salvamento.
+
 ## Execução
 
-Pré-requisitos: Node conforme o projeto, dependências de desenvolvimento e de Functions já instaladas, Chrome instalado, Java compatível com Firebase Emulator Suite e acesso de leitura aos scripts oficiais do Firebase e Google Tag.
+Use Node.js 22 para o backend, dependências da raiz e das Functions instaladas, Chrome, um JDK compatível com o Firebase CLI e acesso aos scripts oficiais do Firebase e Google Tag. [Ambiente local](CMU-Arquitetura.md#desenvolvimento-e-testes)
 
 Em um terminal, inicie o ambiente Development na raiz do repositório, caso ele ainda não esteja ativo:
 
@@ -43,7 +45,7 @@ Em outro terminal:
 npm run test:e2e:analytics
 ```
 
-A configuração dedicada `playwright.analytics.config.js` não usa o `globalSetup` da suíte funcional preexistente, que limpa integralmente outro projeto nos emuladores. Aqui não há limpeza global: somente as contas sintéticas criadas pela própria jornada e seus documentos são removidos ao final, inclusive após falhas. O projeto do Admin SDK fica fixo em `testes-3f44e`, com endpoints de Auth e Firestore fixos em loopback. Os testes não reiniciam nem encerram emuladores já disponíveis.
+A configuração dedicada `playwright.analytics.config.js` não usa o `globalSetup` da suíte funcional, que limpa Auth e Firestore no projeto de emulação. Execute as suítes em sequência quando compartilharem a instância. Aqui não há limpeza global: somente as contas sintéticas criadas pela própria jornada e seus documentos são removidos ao final, inclusive após falhas. O projeto do Admin SDK fica fixo em `testes-3f44e`, com endpoints de Auth e Firestore fixos em loopback. Os testes não reiniciam nem encerram emuladores já disponíveis.
 
 Para abrir o relatório:
 
@@ -82,18 +84,9 @@ Esse modo deve reprovar se o relatório identificar perdas; uma aprovação no m
 
 O teste inspeciona os marcadores observados `_fv`, `_ss` e o tempo nativo `_et`, compatíveis com primeira visita, início de sessão e engajamento, sem fabricar eventos automáticos. Esses nomes internos do transporte não constituem um contrato público estável; mudanças da tag podem exigir revisão do adaptador. A confirmação dos eventos com seus nomes de relatório depende do GA4. Retenção D7/D30, métricas agregadas, regras de canal no relatório, configurações administrativas e recebimento no DebugView não podem ser comprovados por essas jornadas curtas. A execução cobre Chrome de desktop; não cobre outros navegadores ou dispositivos reais.
 
-## Resultados desta revisão
+## Evidências da auditoria V3.1.3
 
-Execução final em 28/11/2026: **cinco jornadas aprovadas em 6,3 minutos**, no escopo funcional, dos emuladores, dos argumentos entregues ao SDK e dos payloads que chegaram à captura. Foram inspecionados **146 payloads de eventos**, incluindo os automáticos. A jornada 1 observou os **34 tipos de eventos personalizados** no SDK. As jornadas 2 a 5 observaram, respectivamente, oito, quatro, seis e dois tipos personalizados, conforme suas ações parciais.
-
-Essa aprovação não inclui entrega integral: na jornada 1, os seis `navigation_click`, o `sign_up`, o `login`, o `logout` e o `not_found_recovery_click` observados no SDK não apareceram na captura. Algumas ocorrências de início/tentativa e de carregamento também não foram observadas. Nas outras jornadas cadastradas, o relatório também mostra eventos de conversão sem requisição correspondente até o encerramento. O anexo `analytics-delivery` detalha contagens por evento e pessoa. São lacunas observadas de transporte; não foram corrigidas pela suíte nem tratadas como aprovação da coleta no serviço.
-
-Os testes históricos dos quatro módulos permanecem separados na referência técnica. Nenhum resultado histórico foi reutilizado como aprovação desta suíte.
-
-- **Aprovados:** 23 testes existentes de unidade/Functions. As verificações isoladas de offline e das quatro classificações de reCAPTCHA também passaram durante o ajuste do roteiro; seus arquivos temporários não fazem parte da suíte final.
-- **Reprovado:** modo estrito executado na jornada 5. Foram observados três `navigation_click` no SDK e zero requisições correspondentes. A falha é registrada pelo teste, sem atrasar artificialmente a navegação ou modificar o código da aplicação.
-- **Não executados:** ingestão no GA4/DebugView, serviços de produção, reCAPTCHA real, retorno D7/D30 e dispositivos reais.
-- **Verificações adicionais aprovadas:** sintaxe dos três arquivos JavaScript novos, catálogo independente com os mesmos 34 eventos permitidos, links locais, `git diff --check` e ausência de alterações no código da aplicação/configurações Firebase. As alterações documentais e de aprendizado preexistentes permaneceram preservadas.
+As oito jornadas passaram em ambiente local isolado. Sete passaram na primeira execução. A jornada de limites e salvamento passou na repetição após corrigir o encaminhamento local de `route.fetch()`. A auditoria incluiu ainda 43 cenários funcionais e 61 testes unitários e de Functions aprovados. Resultados anteriores, incluindo perdas de eventos durante navegação e falha do modo estrito de entrega, permanecem no histórico do Git. A verificação de ingestão no DebugView continua parte da validação operacional.
 
 ## Referências oficiais usadas na conferência
 

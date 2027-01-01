@@ -120,10 +120,25 @@ O GA4 associa eventos observados pelo identificador pseudônimo do navegador. A 
 
 O evento operacional de carregamento indica consulta e processamento concluídos, inclusive de semestre vazio. Ele não demonstra leitura das notas pelo visitante. Perfil ou login isolados também não comprovam consulta efetiva.
 
+### Adesão à identificação de semestres legados
+
+`warning_return` indica retorno do aviso durante a abertura automática. Uma ação iniciada pelo seletor mantém `semester_selector` nessa interação. Acompanhe `migration_source` na propriedade Development e depois na Production, quando configurado.
+
+| Pergunta | Medida sugerida |
+| --- | --- |
+| Identificação imediata | Sessões observadas com abertura e sucesso `initial_prompt` na sequência, divididas pelas sessões com abertura. Para medir confirmação antes do adiamento, inclua `warning_return` e explicite esse recorte. |
+| Adiamento | Sessões com aviso seguido de `legacy_semester_deferred`, divididas pelas sessões com aviso. |
+| Reconsideração | Sessões com aviso seguido de sucesso `warning_return`, divididas pelas sessões com aviso. A medida capta reconsiderações que chegaram ao sucesso. |
+| Identificação posterior | Usuários observados com adiamento seguido de sucesso `semester_selector`, divididos pelos usuários observados com adiamento na coorte. Use uma janela fixa para o retorno. |
+| Sucesso das tentativas | Eventos de sucesso divididos por eventos de tentativa no mesmo intervalo. Uma nova tentativa após falha entra no denominador. Confirmação recuperada por repetição idempotente não gera um segundo sucesso. |
+| Abandono estimado | Sessões com abertura sem adiamento confirmado nem identificação até o fim da sessão. Trata-se de uma estimativa sensível a falhas de coleta e sessões de retorno. |
+
+Contagens de eventos incluem usos repetidos, sessões agrupam interações na mesma visita e usuários observados representam identificadores pseudônimos do GA4. Oposição, navegadores diferentes, cookies, bloqueadores e perda de eventos limitam a cobertura. Um mesmo usuário observado pode operar mais de uma conta. O catálogo mede as interações observadas, sem representar um censo das contas.
+
 ## 12. Monitoramento de erros
 
 - **reCAPTCHA:** `public/js/recaptcha.js` registra `recaptcha_failure` para o erro final reconhecido do SDK Firebase Auth em login ou cadastro. Token ou ação inválida e falha explícita do captcha geram `rejected`. Token ausente ou integração indisponível geram `unavailable`. As categorias `timeout` e `unknown` continuam no catálogo histórico. Falhas genéricas de rede ou timeout seguem o diagnóstico de rede quando classificáveis. As tentativas representam submissões do usuário, inclusive quando o SDK repete a solicitação internamente. A reautenticação mantém a mensagem de erro local.
-- **Firestore:** `permission-denied` ou `firestore/permission-denied` nas operações selecionadas. O código homônimo de Cloud Functions não comprova que a negação veio do Firestore.
+- **Firestore:** `permission-denied` ou `firestore/permission-denied` nas operações selecionadas. Para `save_semester`, o código também mapeia `functions/permission-denied`. Esse caso indica recusa na callable, inclusive por exclusão pendente.
 - **Rede:** o classificador central usa códigos explícitos de timeout, rede ou indisponibilidade. Rede/indisponibilidade com navegador desconectado resulta em `offline`. Erro explícito de rede com navegador conectado resulta em `connection`. Indisponibilidade sem causa mais específica resulta em `unknown`. Credenciais, validações, permissões e códigos genéricos do backend ficam fora dessa classificação.
 - **JavaScript:** as capturas locais das operações selecionadas reconhecem erros nativos de programação, como `TypeError` e `ReferenceError`. A configuração da AF continua com o evento próprio do Módulo 02. Apenas uma falha durante o processamento da AF pode gerar o novo evento. Erros de outras partes da página não são observados globalmente.
 - **Deduplicação:** o classificador escolhe no máximo uma categoria técnica. Falhas de reCAPTCHA ficam no próprio fluxo e não entram novamente no classificador. Um erro técnico pode coexistir com o resultado de login ou com a medição de carregamento, que representam a conclusão da operação, e não outra causa técnica.
@@ -134,7 +149,7 @@ O relógio é `performance.now()`. A duração é arredondada ao múltiplo de 10
 
 | Operação | Janela medida | Taxa de sucesso |
 | --- | --- | --- |
-| Login | Da submissão aceita até o retorno de Authentication. Inclui a espera anterior do reCAPTCHA para as tentativas que chegam à autenticação. | `login / login_attempt` para o funil completo, incluindo formulários interrompidos antes de autenticar. Para avaliar só autenticações com resultado, `login / (login + login_failure)`. Duração em ambos os resultados. |
+| Login | Da submissão aceita até o retorno de Authentication. Inclui a proteção nativa e suas eventuais repetições internas. A série anterior também podia incluir a espera pelo verificador personalizado. | `login / login_attempt` para o funil completo, incluindo formulários interrompidos antes de autenticar. Para avaliar só autenticações com resultado, `login / (login + login_failure)`. Duração em ambos os resultados. |
 | Salvamento | Da validação local concluída até a resposta confirmada da Function. | Para tentativas autenticadas com resultado observado, comparar confirmações e `save_grades_failure`. Separar bloqueios, conflitos e falhas técnicas. Duração só nas confirmações. |
 | Carregamento | Do início da carga selecionada até leitura, renderização e recálculo concluídos, ou falha. | Comparar sucesso e falha por origem. Respostas obsoletas ficam fora da amostra. Abertura de um semestre novo vazio também é medida. |
 
@@ -159,11 +174,11 @@ Cada linha indica parâmetros específicos além do contexto comum da seção 6.
 | `sign_up_attempt` | — | Submissão efetiva, antes da validação local. |
 | `sign_up` | `method: email` | Após criar a conta e gravar o perfil. |
 | `sign_up_validation_error` | — | Campos obrigatórios faltantes ou reprovação da validação de idade já existente. |
-| `sign_up_failure` | `failure_stage: account_creation\|profile_creation` | Rejeição da operação correspondente. Falhas anteriores à criação da conta, como reCAPTCHA, não pertencem a essas etapas. |
+| `sign_up_failure` | `failure_stage: account_creation\|profile_creation` | Rejeição da operação correspondente. Recusas nativas durante a criação entram em `account_creation` e podem também emitir `recaptcha_failure`. |
 | `login_start` | — | Primeira entrada manual com valor no formulário de login. |
 | `login_attempt` | — | Submissão efetiva do formulário. |
 | `login` | `method: email`; `duration_ms` | Após a autenticação bem-sucedida. |
-| `login_failure` | `duration_ms` | Rejeição da autenticação pelo Firebase. Campos vazios, reCAPTCHA e outros passos anteriores à chamada de autenticação não geram esse evento. |
+| `login_failure` | `duration_ms` | Rejeição da autenticação pelo Firebase. Campos vazios ficam fora. Recusa nativa do Auth pode gerar este evento junto com `recaptcha_failure`. |
 | `auth_page_switch` | `from_page` e `to_page`: `login` ou `signup` | Chegada por nova navegação entre as duas páginas na mesma origem, quando o referenciador identifica a origem. |
 | `logout` | — | Saída concluída. |
 | `logout_failure` | — | Rejeição da operação de saída. |
@@ -187,6 +202,13 @@ Cada linha indica parâmetros específicos além do contexto comum da seção 6.
 | `academic_limit_reached` | `limit_type: subjects_guest\|subjects_signed_in\|semesters_signed_in`; `result: reached\|blocked` | Adição atinge o teto ou uma tentativa observável é bloqueada. Uma vez por combinação e documento. Semestres carregados ficam fora da medição de alcance. |
 | `semester_created` | `creation_mode: automatic\|manual`; `semester_count_band: one\|multiple` quando confiável | Backend retorna `created: true`. A primeira criação automática tem faixa `one`. A manual usa `multiple` quando já havia histórico na lista. |
 | `global_average_mode_changed` | `mode: complete_only\|include_current` | Alteração deliberada e efetiva por usuário autenticado. |
+| `legacy_semester_prompt_view` | — | Abertura efetiva da janela de identificação. Voltar do aviso retoma a mesma janela. |
+| `legacy_semester_warning_view` | — | Primeira exibição da confirmação de adiamento naquela abertura. |
+| `legacy_semester_deferred` | — | Ciência confirmada e adiamento gravado pela primeira vez no semestre. |
+| `legacy_semester_identify_attempt` | — | Envio de um período habilitado, incluindo uma nova tentativa após falha. |
+| `legacy_semester_identified` | `migration_source`: `initial_prompt`\|`warning_return`\|`semester_selector` | Identificação gravada e confirmada pelo backend, com a origem em `migration_source`. |
+
+Os 44 eventos personalizados incluem as cinco linhas de identificação legada. `page_view`, `first_visit`, `session_start` e `user_engagement` são automáticos e ficam fora dessa contagem.
 
 ## 15. Regras de deduplicação
 
@@ -202,83 +224,16 @@ O código desativa sinais e personalização publicitária na configuração e n
 
 As regras de aquisição e contexto limitam o que o CMU fornece à tag. Confirmar também os parâmetros automáticos na rede e os destinos da propriedade. A adequação técnica não constitui aprovação jurídica. Os controles administrativos e as condições jurídicas têm referências separadas.
 
-## 17. Estratégia de testes e resultados históricos
+## 17. Testes e série histórica
 
-Os resultados abaixo foram transferidos dos registros das implementações. Não são testes reexecutados nesta consolidação documental e não comprovam automaticamente o estado atual. Contagens de testes refletem cada etapa.
+A suíte dedicada tem oito jornadas. Os quatro módulos históricos estabeleceram a captura de tráfego, a sanitização de parâmetros, o controle de oposição e a entrega de `page_view` pela tag. O histórico detalhado permanece no Git. A auditoria V3.1.3 aprovou as oito jornadas em emuladores depois de repetir um cenário afetado pelo transporte local. A observação de eventos no SDK e na captura não comprova ingestão no GA4. [Execução e limitações](Google-Analytics-Testes-E2E.md)
 
-Para manutenção, separar testes unitários de fluxo, simulações de serviços, SDK real com tráfego interceptado, emuladores e recebimento no GA4. Os roteiros temporários de navegador não estão versionados junto com todos os resultados relatados. Os testes locais disponíveis estão em `tests/unit/` e `functions/test/`. Dados de retenção exigem observação real ao longo do período, sem inferir D7/D30 de testes curtos.
-
-### Etapa histórica — Módulo 01
-
-**Executados e aprovados.** Chrome local com páginas e JavaScript reais do repositório e SDKs externos simulados. As rotas locais e as requisições foram interceptadas sem transmitir dados. Foram verificados as oito páginas, o tratamento HTTP 404 do servidor simulado, uma visualização por carga, a restauração simulada pelo histórico, os cliques do menu, rodapé e conta, a ativação por teclado e as submissões de login e cadastro simuladas. Também passaram a seleção do fluxo Dev/Prod, os casos de busca, social, referência, ausência de nova origem e campanha, a rejeição de UTM e parâmetros fora da lista, a oposição, a reativação sem duplicação, e o cálculo de média. Os 18 testes existentes de unidade e Functions, a sintaxe de JavaScript e `git diff --check` passaram.
-
-**Executados e reprovados.** A consulta ao CDN do Firebase a partir do ambiente local retornou `ENOTFOUND`. Os testes locais concluídos não tiveram falhas.
-
-**Não executados pela limitação de ambiente.** SDK real e requisições ao GA4, recebimento no DebugView, dimensões reais de aquisição e dispositivo, métricas de engajamento, primeira visita, sessão e fluxos reais com Authentication/Firestore. A conferência de parâmetros no teste local cobre os argumentos entregues ao SDK simulado, não o payload integral gerado pelo Google tag.
-
-### Etapa histórica — Módulo 02
-
-#### Executados e aprovados
-
-- Chrome local em Development com Firebase Analytics SDK 11.0.1 e Google Tag reais. A aplicação e os controles foram usados no navegador, com perfis de Authentication e respostas de Firestore simulados. As requisições de coleta foram interceptadas antes de chegar ao GA4.
-- Fluxos cobertos: carregamento sem interação, uso inicial, inclusão e remoção com os limites existentes, cinco tipos de campo e deduplicação entre matérias, AS sem substituição e com substituição, AF com meta padrão e personalizada, falha única sob cliques simultâneos, temas e retorno ao padrão, alternância de modo e restauração sem evento.
-- Nas 41 ocorrências interceptadas dos nove tipos de evento, foi conferido o destino Development e a ausência de valores de notas, média mínima, dados de perfil, UID, nomes de matérias e detalhes de erro. A oposição bloqueou novos disparos. A validação também observou `navigation_click` com a página de origem mantida aberta até o envio e `page_view` na página de destino.
-- Os 18 testes existentes de unidade e Functions passaram. A sintaxe dos JavaScripts de `public/` e `git diff --check` também passaram.
-
-#### Executados e reprovados durante a validação
-
-- As primeiras execuções do roteiro tiveram uma expectativa aritmética incorreta e, depois, fecharam a página de origem antes da entrega de um clique. As duas condições foram corrigidas no roteiro e a execução final passou.
-
-#### Limitações e testes não realizados
-
-- Não houve envio ao GA4 ou confirmação no DebugView. A inspeção verificou as requisições montadas no navegador antes do envio. O ambiente Production e uma autenticação real com leitura de perfil real não foram exercitados.
-- Os cliques do Módulo 01 continuam sujeitos à limitação conhecida de entrega quando o navegador sai imediatamente da página.
-
-### Etapa histórica — Módulo 03
-
-#### Executados e aprovados
-
-- Revisão de concorrência: três testes adicionais simulam dois clientes lendo um semestre vazio, registros antigos sem `materia1` e falha da primeira transação seguida de nova tentativa. Na disputa, um cliente emite `first_save`, o outro emite `update_existing` e remove as matérias excedentes. A suíte local passou com 21 testes. A concorrência foi simulada, sem executar operações em um emulador ou banco real.
-
-- Chrome isolado, com o Firebase Analytics SDK 11.0.1 e a Google Tag reais. Os fluxos de Authentication, Firestore e reCAPTCHA usaram respostas simuladas. As requisições foram interceptadas antes de chegar ao GA4.
-- Foram inspecionados **36 payloads dos 18 tipos de evento**, todos endereçados ao fluxo Development. Cobertura: cadastro bem-sucedido e rejeitado em cada etapa, validação, login e logout com sucesso e falha, troca nas duas direções e recarga sem nova troca, salvamento anônimo, escrita rejeitada, primeira gravação, atualizações sucessivas e depois de recarregar, atualização de perfil e mudança de média somente após gravação. Verificados os parâmetros estritos e a ausência de dados pessoais, acadêmicos e identificadores de conta.
-- No teste, as navegações no mesmo host mantiveram um identificador pseudônimo da tag. A oposição removeu os cookies analíticos acessíveis no perfil de teste e bloqueou novos disparos. Também foram observados eventos do Módulo 01 e do Módulo 02.
-- Os 18 testes existentes de unidade e Functions, sintaxe de JavaScript e `git diff --check` passaram.
-
-#### Executados e reprovados
-
-- Nenhum erro de aplicação nos testes concluídos. A primeira captura em rede não continha todos os eventos de formulário antes dos redirecionamentos. A segunda execução deu tempo adicional somente no roteiro isolado e capturou os 18 tipos. Contagens reais podem ser afetadas pelo fechamento da página antes da entrega.
-
-#### Não executados
-
-- Autenticação, persistência e regras com serviços reais ou emuladores Firebase. A persistência após recarga foi testada com armazenamento simulado.
-- Recebimento no DebugView, criação dos funis no painel, sessão nova após inatividade, retorno efetivo em D7/D30 e tráfego em Production. Nenhum resultado de retenção foi estimado a partir dos testes.
-
-### Etapa histórica — Módulo 04
-
-#### Executados e aprovados
-
-- Chrome isolado com o SDK Firebase Analytics 11.0.1 e a Google Tag reais. Foram inspecionados 21 payloads dos seis eventos novos e três eventos reaproveitados com duração. Todos tinham destino Development. As requisições foram interceptadas antes de chegar à propriedade. O teste verificou os parâmetros admitidos, as durações e a ausência de dados pessoais, acadêmicos e detalhes de erro.
-- Confirmados um `page_view` canônico na resposta 404, o clique de recuperação sem `navigation_click` concorrente, classificação do reCAPTCHA, offline, conexão, timeout, credenciais inválidas sem diagnóstico de rede, falha JavaScript localizada e ausência de evento para erro inofensivo. Verificados login, cadastro, cálculo, salvamento, recarga com persistência simulada, carregamento com sucesso/falha, perfil, tema, navegação e oposição.
-- Emulador Firestore temporário com as regras do repositório: a consulta REST sem autenticação retornou HTTP 403 e `PERMISSION_DENIED`. A classificação e a ausência de duplicação foram verificadas no Chrome com o código resultante injetado no fluxo.
-- Os 23 testes locais passaram, incluindo os novos testes de classificação e validação de parâmetros e os testes de primeiro salvamento concorrente. A sintaxe de JavaScript e `git diff --check` passaram.
-
-#### Executados sem aprovação
-
-- A primeira execução no Chrome encontrou uma referência incompleta no simulador do Firestore. A referência foi corrigida no roteiro. A tentativa de ligar o SDK web diretamente ao emulador falhou no transporte WebChannel. O roteiro final separou a verificação das regras via REST da classificação no navegador.
-
-#### Não executados
-
-- Recebimento no GA4/DebugView, testes em Production, verificação reCAPTCHA real, autenticação real e gravação de semestre em banco real. Os testes de escrita e persistência executaram com dados simulados. Nenhuma configuração administrativa foi alterada.
-
-### Correção posterior de visualizações
-
-Na investigação da duplicação, o relatório Development mostrou oito eventos em quatro identificadores de página, com títulos curtos e títulos de HTML. Após a correção da inicialização, o teste no Chrome com SDK real e requisições interceptadas observou uma visualização por carregamento em Início, Sobre e Política de Privacidade, com títulos e URLs controlados e oposição respeitada. Esse resultado substitui a descrição antiga de envio manual da etapa 01. O relatório observado confirma dados históricos em Development, mas não certifica o recebimento de todo o catálogo atual no GA4.
+Para comparar séries, marque o lançamento da proteção nativa. Recusas antes do Auth podiam ficar fora de `login_failure` e `sign_up_failure`. Recusas do Auth nativo entram no resultado e podem gerar também o diagnóstico. O primeiro salvamento é medido por semestre. Cliques repetidos reconhecidos no formulário contam como tentativa, sem uma nova confirmação de servidor.
 
 ## 18. Limitações e pendências
 
 - Confirmar no GA4/DebugView os eventos e parâmetros atuais, as dimensões de aquisição, os eventos automáticos, os destinos da tag e o comportamento de navegação pelo histórico.
-- Validar autenticação, persistência, salvamento e carregamento com os serviços ou emuladores integrados. As verificações anteriores de escrita usaram simulações. A negação via REST não substitui um teste integrado do SDK web.
+- As suítes em emuladores cobrem autenticação, persistência, salvamento e carregamento. Confirmar os pontos dependentes do ambiente real em homologação e na janela de publicação.
 - Considerar perda de eventos em bloqueadores, oposição, falhas de rede e saída imediata. A emissão de evento no código não comprova sua entrega ao serviço.
 - Os dados pseudônimos não fornecem total exato de contas nem continuidade entre dispositivos. D30 permanece limitado pela persistência existente; detalhes na seção 11.
 - A garantia do primeiro salvamento depende do fluxo atualizado e da permanência dos documentos existentes. Não é uma garantia de entrega única ao GA4.

@@ -4,16 +4,9 @@
 
 CMU (Calculadora de Médias Universitárias) is a Firebase web application.
 
-Current development target:
-V3 — Free MVP.
+Current release candidate: V3.1.3.
 
-Before making changes, read:
-
-- Docs/CMU_V3_Roadmap_de_Alteracoes.txt
-- Docs/CMU_V3_Logica_de_Negocio_e_Versionamento.txt
-
-These documents define the product scope and have priority over assumptions about
-the previous V2 implementation.
+Read the original V3 roadmap and versioning documents for historical product decisions. Use [CMU-Arquitetura.md](Docs/CMU-Arquitetura.md) and [CHANGELOG.md](CHANGELOG.md) for the current behavior and [CMU-Publicacao-e-Recuperacao.md](Docs/CMU-Publicacao-e-Recuperacao.md) for the release procedure and open items.
 
 ## Current architecture
 
@@ -40,35 +33,13 @@ public/
 
 Do not use another duplicated frontend directory as a source.
 
-## Current V3 scope
+## Current product scope
 
-Implement only the V3 Free MVP.
-
-Main objectives:
-
-- remove the previous Premium presentation and restrictions;
-- preserve useful existing free features;
-- make AF calculation available to free users;
-- preserve registration and login;
-- allow a registered user to save up to one semester;
-- allow that semester to be viewed and edited;
-- enforce the one-semester limit consistently in UI, application logic and
-  Firestore security.
-
-## Out of scope
-
-Do NOT implement yet:
-
-- Google AdSense;
-- V3.1 features;
-- new Premium subscription;
-- V3.2 features;
-- V3.3 features;
-- new pricing models;
-- new Stripe checkout flows.
-
-Legacy Premium/Stripe code may be removed or disabled when required by the V3
-roadmap, but do not redesign the future Premium system.
+- Free calculator with up to 8 subjects for visitors.
+- Free registration, account management and access to up to 20 semesters and 12 subjects per semester.
+- Free global average for registered users and preservation of legacy semesters.
+- Use the callable backend for academic writes and enforce access through Firestore Rules.
+- Keep the current scope. Premium, subscriptions, checkout and future roadmap features require separate authorization.
 
 ## Safety
 

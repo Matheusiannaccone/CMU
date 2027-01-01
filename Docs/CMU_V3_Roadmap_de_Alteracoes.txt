@@ -1,5 +1,7 @@
 CMU — ROADMAP DE ALTERAÇÕES DA V3
 
+NOTA HISTÓRICA — Este documento registra o planejamento original da V3. Para o comportamento atualmente implementado na candidata V3.1.3, consulte Docs/CMU-Arquitetura.md e CHANGELOG.md. As propostas futuras de monetização permanecem como histórico de planejamento.
+
 OBJETIVO GERAL
 
 Refatorar o CMU em etapas controladas: primeiro consolidar uma experiência gratuita útil; depois adequar e monetizar o site com AdSense; somente então reintroduzir um Premium simples e evoluí-lo com base em dados e pesquisa com usuários reais.
