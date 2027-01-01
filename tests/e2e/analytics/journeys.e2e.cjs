@@ -364,6 +364,23 @@ test("usuário 2 — cadastra, calcula e salva uma vez", async ({ page, analytic
   expect(a.count("update_profile")).toBe(0);
 });
 
+test("solicitação de alteração de e-mail não emite atualização de perfil", async ({ page, analytics: a }) => {
+  await a.goto("/cadastro.html");
+  await registration(page, a);
+  await registerSuccessfully(page, a);
+  await a.goto("/usuario.html");
+  await expect(page.locator("#nomeUsuario")).toHaveValue("CMU_PRIVATE_NAME_CANARY");
+  const newEmail = `novo-${a.credentials.email}`;
+  a.emails.push(newEmail);
+  await page.locator("#alterarEmailBtn").click();
+  await page.locator("#novoEmail").fill(newEmail);
+  await page.locator("#senhaAtual").fill(a.credentials.password);
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#emailChangeNotice")).toContainText("Confirme seu novo e-mail");
+  await expect(page.locator("#emailAtualUsuario")).toHaveText(a.credentials.email);
+  expect(a.sdkEvents.filter(event => ["profile_update_attempt", "update_profile"].includes(event.name))).toEqual([]);
+});
+
 test("usuário 3 — cadastra e sai sem salvar", async ({ page, analytics: a }) => {
   await a.goto("/cadastro.html", { referer: "https://www.instagram.com/cmu" });
   expect(a.events.some(e => e.cs === "instagram" && e.cm === "social")).toBeTruthy();

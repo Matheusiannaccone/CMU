@@ -307,6 +307,17 @@ body.dark-mode .modal-content button {
     transform: translateY(-2px);
 }
 
+#emailAtualUsuario {
+    overflow-wrap: anywhere;
+}
+
+#emailChangeNotice:not(:empty) {
+    margin-top: 12px;
+}
+
+#reauthMessage:not(:empty) {
+    margin: 0 0 12px;
+}
 
 /* ========== RESPONSIVIDADE ========== */
 @media (max-width: 768px) {

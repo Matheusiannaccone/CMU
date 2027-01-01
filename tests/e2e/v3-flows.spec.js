@@ -1,5 +1,6 @@
 const { expect, test } = require("./fixtures");
 const {
+  AUTH_EMULATOR_URL,
   FIRESTORE_EMULATOR_URL,
   FUNCTIONS_EMULATOR_URL,
   PROJECT_ID,
@@ -570,7 +571,7 @@ test("persiste a remoção de matéria após salvar e recarregar", async ({ page
   await expect(page.locator('[name="materia1_nome"]')).toHaveValue("Mantida");
 });
 
-test("altera o email e sincroniza usuarios_priv", async ({ page, cleanupUids }) => {
+test("confirma novo e-mail antes da sincronização e recupera o acesso pelo novo login", async ({ page, cleanupUids }) => {
   const credentials = uniqueCredentials("email-antigo");
   const nextCredentials = uniqueCredentials("email-novo");
   const user = await createUser(credentials);
@@ -579,25 +580,93 @@ test("altera o email e sincroniza usuarios_priv", async ({ page, cleanupUids }) 
 
   await login(page, credentials.email, credentials.password);
   await page.goto("/usuario.html");
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(page.locator("#emailAtualUsuario")).toHaveText(credentials.email);
 
-  const dialogMessages = [];
-  page.on("dialog", async dialog => {
-    dialogMessages.push(dialog.message());
-    await dialog.accept(dialog.type() === "prompt" ? nextCredentials.email : undefined);
+  let verificationRequests = 0;
+  await page.route("**/accounts:sendOobCode?*", route => {
+    verificationRequests++;
+    if (verificationRequests === 2) {
+      return route.fulfill({ status: 400, json: { error: { code: 400, message: "EMAIL_EXISTS" } } });
+    }
+    return verificationRequests === 1 ? route.abort() : route.continue();
   });
 
   await page.locator("#alterarEmailBtn").click();
+  expect(await page.locator("#reauthModal").evaluate(modal => modal.scrollWidth <= modal.clientWidth)).toBe(true);
+  await page.locator("#novoEmail").fill("invalido");
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#reauthMessage")).toContainText("e-mail válido");
+  await page.locator("#novoEmail").fill(nextCredentials.email);
+  await page.locator("#senhaAtual").fill("senha incorreta");
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#reauthMessage")).toContainText("Não foi possível confirmar sua identidade");
+  expect(verificationRequests).toBe(0);
   await page.locator("#senhaAtual").fill(credentials.password);
   await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#reauthMessage")).toContainText("Não foi possível solicitar a confirmação");
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#emailChangeNotice")).toContainText("Confirme seu novo e-mail");
+  const neutralNotice = await page.locator("#emailChangeNotice").textContent();
+  await page.locator("#alterarEmailBtn").click();
+  await page.locator("#novoEmail").fill(nextCredentials.email);
+  await page.locator("#senhaAtual").fill(credentials.password);
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page.locator("#reauthModal")).toBeHidden();
+  await expect(page.locator("#emailChangeNotice")).toHaveText(neutralNotice);
+  await expect(page.locator("#emailAtualUsuario")).toHaveText(credentials.email);
+  const privateRef = db.collection("usuarios_priv").doc(user.uid);
+  expect((await auth.getUser(user.uid)).email).toBe(credentials.email);
+  expect((await privateRef.get()).data().email).toBe(credentials.email);
 
-  await poll(async () => {
-    const authUser = await auth.getUser(user.uid);
-    const privateData = await db.collection("usuarios_priv").doc(user.uid).get();
-    return authUser.email === nextCredentials.email &&
-      privateData.data()?.email === nextCredentials.email;
+  const codesUrl = `${AUTH_EMULATOR_URL}/emulator/v1/projects/${PROJECT_ID}/oobCodes`;
+  assertLocalUrl(codesUrl);
+  const code = await poll(async () => {
+    const response = await fetch(codesUrl);
+    const { oobCodes } = await response.json();
+    return oobCodes.find(entry => entry.requestType === "VERIFY_AND_CHANGE_EMAIL" &&
+      (entry.newEmail === nextCredentials.email || entry.email === nextCredentials.email || entry.email === credentials.email));
   });
-  await expect.poll(() => dialogMessages.includes("Email atualizado com sucesso!"))
-    .toBe(true);
+  const rejectedCode = await page.evaluate(async oobCode => {
+    const { auth } = await import("/firebase/auth.js");
+    const { applyActionCode } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js");
+    await applyActionCode(auth, oobCode);
+    try {
+      await applyActionCode(auth, oobCode);
+    } catch (error) {
+      return error.code;
+    }
+  }, code.oobCode);
+  expect(rejectedCode).toMatch(/^auth\/(invalid|expired)-action-code$/);
+  expect((await auth.getUser(user.uid)).email).toBe(nextCredentials.email);
+  expect((await privateRef.get()).data().email).toBe(credentials.email);
+
+  await page.route("**/securetoken.googleapis.com/v1/token?*", route => route.fulfill({
+    status: 400, json: { error: { code: 400, message: "TOKEN_EXPIRED" } },
+  }), { times: 1 });
+  const sessionError = await page.evaluate(async () => {
+    const { auth } = await import("/firebase/auth.js");
+    try {
+      await auth.currentUser.getIdToken(true);
+    } catch (error) {
+      return error.code;
+    }
+  });
+  expect(sessionError).toBe("auth/user-token-expired");
+  await expect(page).toHaveURL(/login\.html$/);
+  await login(page, nextCredentials.email, credentials.password);
+  await poll(async () => (await privateRef.get()).data()?.email === nextCredentials.email);
+  await page.goto("/usuario.html");
+  await expect(page.locator("#emailAtualUsuario")).toHaveText(nextCredentials.email);
+  await expect(page.locator("#nomeUsuario")).toHaveValue("Usuário");
+  await page.locator("#nomeUsuario").fill("Perfil preservado");
+  await page.locator('#userForm button[type="submit"]').click();
+  await expect(page.locator("#profileMessage")).toHaveText("Informações atualizadas com sucesso!");
+  await clickAndAcceptAlert(page, "#excluirContaBtn", "Excluir sua conta e todos os seus dados acadêmicos? Essa ação é permanente.");
+  await page.locator("#senhaAtual").fill(credentials.password);
+  await page.locator("#confirmarReauthBtn").click();
+  await expect(page).toHaveURL(/login\.html$/);
+  await expect(auth.getUser(user.uid)).rejects.toMatchObject({ code: "auth/user-not-found" });
 });
 
 test("bloqueia a exclusão direta do perfil pelo usuário", async ({ cleanupUids }) => {

@@ -4,7 +4,7 @@ import { db } from "../firebase/firestore.js";
 import { app, emulatorHost, isLocalhost } from "../firebase/app.js";
 import { completionPage, syncEmail } from "./accountProfile.js";
 import {
-  updateEmail,
+  verifyBeforeUpdateEmail,
   updatePassword,
   EmailAuthProvider,
   reauthenticateWithCredential
@@ -29,6 +29,13 @@ const profileMessage = document.getElementById("profileMessage");
 const alterarEmailBtn = document.getElementById("alterarEmailBtn");
 const alterarSenhaBtn = document.getElementById("alterarSenhaBtn");
 const reauthModal = document.getElementById("reauthModal");
+const reauthForm = document.getElementById("reauthForm");
+const reauthTitle = document.getElementById("reauthTitle");
+const reauthMessage = document.getElementById("reauthMessage");
+const novoEmailCampo = document.getElementById("novoEmailCampo");
+const novoEmailInput = document.getElementById("novoEmail");
+const emailAtualUsuario = document.getElementById("emailAtualUsuario");
+const emailChangeNotice = document.getElementById("emailChangeNotice");
 const senhaAtualInput = document.getElementById("senhaAtual");
 const confirmarReauthBtn = document.getElementById("confirmarReauthBtn");
 const cancelarReauthBtn = document.getElementById("cancelarReauthBtn");
@@ -65,8 +72,13 @@ function abrirModalSeguranca(acao) {
   acaoSeguranca = acao;
   modalOpener = document.activeElement;
   senhaAtualInput.value = "";
+  novoEmailInput.value = "";
+  reauthMessage.textContent = "";
+  novoEmailCampo.hidden = acao !== "email";
+  reauthTitle.textContent = acao === "email" ? "Alterar e-mail" : "Confirme sua senha";
+  confirmarReauthBtn.textContent = acao === "email" ? "Solicitar link" : "Confirmar";
   reauthModal.showModal();
-  senhaAtualInput.focus();
+  (acao === "email" ? novoEmailInput : senhaAtualInput).focus();
 }
 
 function fecharModalSeguranca() {
@@ -75,9 +87,15 @@ function fecharModalSeguranca() {
 }
 
 reauthModal.addEventListener("close", () => {
+  senhaAtualInput.value = "";
+  novoEmailInput.value = "";
   acaoSeguranca = null;
   modalOpener?.focus();
   modalOpener = null;
+});
+
+reauthModal.addEventListener("cancel", event => {
+  if (acaoSeguranca === "email" && confirmarReauthBtn.disabled) event.preventDefault();
 });
 
 function mostrarStatusPerfil(texto, erro = false) {
@@ -126,6 +144,7 @@ async function carregarDadosUsuario(user) {
 
 auth.onAuthStateChanged(async (user) => {
   profileUser = null;
+  emailAtualUsuario.textContent = user?.email ?? "";
   if (!user) {
     if (pendingLogout) await pendingLogout;
     window.location.href = "login.html";
@@ -205,43 +224,51 @@ document.getElementById("excluirContaBtn").addEventListener("click", () => {
 
 cancelarReauthBtn?.addEventListener("click", fecharModalSeguranca);
 
-confirmarReauthBtn?.addEventListener("click", async () => {
+reauthForm.addEventListener("submit", async event => {
+  event.preventDefault();
   if (confirmarReauthBtn.disabled) return;
   const senha = senhaAtualInput.value;
   const action = acaoSeguranca;
+  const user = auth.currentUser;
+  const newEmail = novoEmailInput.value.trim();
+  reauthMessage.textContent = "";
+
+  if (action === "email" && (!novoEmailInput.validity.valid || newEmail.toLowerCase() === user?.email?.toLowerCase())) {
+    reauthMessage.textContent = "Informe um novo e-mail válido e diferente do atual.";
+    novoEmailInput.focus();
+    return;
+  }
 
   if (!senha) {
-    alert("Por favor, insira sua senha atual.");
+    reauthMessage.textContent = "Informe sua senha atual.";
+    senhaAtualInput.focus();
     return;
   }
 
   confirmarReauthBtn.disabled = true;
+  cancelarReauthBtn.disabled = action === "email";
+  let reauthenticated = false;
   try {
-    const user = auth.currentUser;
-
     if (!user) {
-      alert("Usuário não autenticado");
       fecharModalSeguranca();
       return;
     }
 
     await reautenticarUsuario(senha);
     if (auth.currentUser !== user || acaoSeguranca !== action) return;
+    reauthenticated = true;
 
     if (action === "email") {
-      const novoEmail = prompt("Digite seu novo email:");
-      if (!novoEmail) {
-        fecharModalSeguranca();
-        return;
-      }
-
-      if (novoEmail.trim() !== user.email) await updateEmail(user, novoEmail.trim());
-      try {
-        await syncEmail({});
-        alert("Email atualizado com sucesso!");
-      } catch {
-        alert("O e-mail de acesso foi atualizado. A sincronização será tentada novamente no próximo login.");
-      }
+      auth.languageCode = "pt-BR";
+      await verifyBeforeUpdateEmail(user, newEmail, { url: new URL("/login.html", location.origin).href }).catch(error => {
+        if (error.code !== "auth/email-already-in-use") throw error;
+      });
+      if (auth.currentUser !== user) return;
+      const title = document.createElement("strong");
+      title.textContent = "Confirme seu novo e-mail";
+      const detail = document.createElement("p");
+      detail.textContent = "Se o endereço puder ser usado, você receberá um link de confirmação. Seu e-mail atual continua válido até a confirmação. Depois, entre novamente com o novo e-mail. Se o link expirar, solicite outro pelo perfil.";
+      emailChangeNotice.replaceChildren(title, detail);
     }
 
     if (action === "senha") {
@@ -282,7 +309,21 @@ confirmarReauthBtn?.addEventListener("click", async () => {
 
     fecharModalSeguranca();
   } catch (err) {
-    console.error(err);
+    if (action === "email") {
+      if (auth.currentUser !== user) return;
+      if (["auth/user-token-expired", "auth/invalid-user-token"].includes(err.code)) {
+        await auth.signOut();
+        return;
+      }
+      reauthMessage.textContent = nativeRecaptchaErrorMessage(err) ?? (
+        err.code === "auth/requires-recent-login" ? "Entre novamente para solicitar a alteração do e-mail."
+          : err.code === "auth/too-many-requests" ? "Aguarde alguns minutos antes de tentar novamente."
+          : err.code === "auth/invalid-email" ? "Informe um novo e-mail válido."
+          : reauthenticated ? "Não foi possível solicitar a confirmação. Revise os dados e tente novamente."
+          : "Não foi possível confirmar sua identidade. Confira sua senha e tente novamente."
+      );
+      return;
+    }
 
     if (err.code === "auth/wrong-password") {
       alert("Senha incorreta");
@@ -290,12 +331,11 @@ confirmarReauthBtn?.addEventListener("click", async () => {
       alert("Faça login novamente por segurança");
     } else if (err.code === "auth/invalid-email") {
       alert("Email inválido");
-    } else if (err.code === "auth/email-already-in-use") {
-      alert("Este email já está em uso");
     } else {
       alert(nativeRecaptchaErrorMessage(err) ?? "Não foi possível concluir a operação. Tente novamente.");
     }
   } finally {
     confirmarReauthBtn.disabled = false;
+    cancelarReauthBtn.disabled = false;
   }
 });
