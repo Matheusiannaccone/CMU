@@ -2,7 +2,7 @@
 
 Aplicação web gratuita e independente para calcular, acompanhar e entender médias acadêmicas. Desenvolvida por **Matheus Iannaccone**, sem vínculo oficial com a Facens ou outras instituições de ensino.
 
-**Versão desta branch** — V3.1.3, candidata à publicação
+**Versão atual:** — V3.1.3
 
 **Site público** — [calculadora-medias-universitarias.vercel.app](https://calculadora-medias-universitarias.vercel.app/)
 
@@ -61,7 +61,7 @@ As próximas melhorias registradas incluem preservar médias históricas e rascu
 
 ## Licença
 
-Copyright (c) 2026 Matheus Iannaccone. All Rights Reserved.
+Copyright (c) 2027 Matheus Iannaccone. All Rights Reserved.
 
 Este repositório é público apenas para fins de visualização. Nenhuma parte deste código pode ser copiada, modificada, distribuída ou utilizada sem autorização explícita do autor.
 

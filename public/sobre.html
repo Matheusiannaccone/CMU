@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sobre o CMU — Calculadora de Médias Universitárias</title>
   <link rel="icon" type="image/png" href="/images/favicon.png">
-  <meta name="description" content="Conheça o CMU, projeto independente para organizar matérias, calcular médias universitárias e acompanhar um semestre.">
+  <meta name="description" content="Conheça o CMU, calculadora gratuita de médias universitárias com cálculo da AF, histórico de até 20 semestres e média global.">
   <link rel="canonical" href="https://calculadora-medias-universitarias.vercel.app/sobre.html">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="pt_BR">
   <meta property="og:site_name" content="CMU — Calculadora de Médias Universitárias">
   <meta property="og:title" content="Sobre o CMU — Calculadora de Médias Universitárias">
-  <meta property="og:description" content="Conheça o CMU, projeto independente para organizar matérias, calcular médias universitárias e acompanhar um semestre.">
+  <meta property="og:description" content="Conheça o CMU, calculadora gratuita de médias universitárias com cálculo da AF, histórico de até 20 semestres e média global.">
   <meta property="og:url" content="https://calculadora-medias-universitarias.vercel.app/sobre.html">
   <meta property="og:image" content="https://calculadora-medias-universitarias.vercel.app/images/logo.png">
   <meta property="og:image:alt" content="Logo do CMU">
@@ -60,23 +60,23 @@
 
   <section class="sobre-descricao institutional-content">
     <p>
-      O <strong>CMU — Calculadora de Médias Universitárias</strong> nasceu para tornar mais simples
-      acompanhar as notas de cada matéria e entender o resultado do semestre em um só lugar.
-      A calculadora pode ser usada sem cadastro. Com uma conta gratuita, é possível salvar,
-      consultar e editar até 20 semestres.
+      O <strong>CMU — Calculadora de Médias Universitárias</strong> ajuda estudantes a acompanhar
+      seu desempenho acadêmico. Você pode calcular a média de cada matéria, conferir a média
+      geral do semestre e descobrir quanto precisa tirar na AF para atingir sua meta.
     </p>
 
-    <h2>Por que o projeto existe</h2>
-    <p>O CMU reúne matérias, notas e resultados para reduzir o trabalho de repetir contas e ajudar o estudante a acompanhar o que ainda falta no semestre.</p>
+    <h2>Calculadora e histórico gratuitos</h2>
+    <p>Use a calculadora com até <strong>8 matérias sem cadastro</strong>. Com uma conta gratuita, você pode salvar e editar até <strong>20 semestres</strong>, com até <strong>12 matérias por semestre</strong>, e acompanhar sua média global. Todas essas funcionalidades acadêmicas são gratuitas.</p>
 
     <h2 id="como-calculamos">Como calculamos as médias</h2>
     <p><strong>Média da matéria.</strong> AC1 vale 15%, AC2 vale 30%, AF vale 45% e AG vale 10%. Notas em branco não contribuem para a soma e seus pesos não são redistribuídos. A média aparece quando pelo menos uma dessas avaliações tem nota.</p>
     <p><strong>AS.</strong> A calculadora testa a AS no lugar de uma nota preenchida por vez e usa a troca somente se ela melhorar o resultado. Por exemplo, AC1 = 8, AC2 = 7, AF = 6 e AG = 9 dão média 6,90. Com AS = 10, substituir a AF dá média 8,70.</p>
     <p><strong>AF necessária.</strong> O cálculo usa a fórmula [meta − (AC1 × 0,15 + AC2 × 0,30 + AG × 0,10)] ÷ 0,45. AC1 e AC2 são obrigatórias e AG em branco vale zero. A meta vem do perfil ou é 5 para quem usa a calculadora sem conta. A AS fica fora dessa estimativa. Se a meta já foi atingida, o resultado é 0. Se a nota necessária passar de 10, o resultado é “Impossível”.</p>
-    <p><strong>Média Geral e Média Global.</strong> A Média Geral reúne as médias calculáveis das matérias do semestre exibido, antes do arredondamento individual. A Média Global usa as médias semestrais salvas e dá o mesmo peso a cada semestre incluído. Por padrão, considera apenas os completos. A outra modalidade inclui também a média parcial do período atual, quando disponível.</p>
+    <p><strong>Média geral e média global.</strong> A média geral reúne as médias das matérias do semestre aberto que já têm resultado. A média global usa as médias dos semestres salvos, com o mesmo peso para cada período incluído. Por padrão, entram apenas os semestres completos, com AC1, AC2, AF e AG preenchidas em todas as matérias. Você também pode incluir a média parcial do semestre atual, quando ela estiver disponível.</p>
 
     <h2>Projeto independente</h2>
     <p>O CMU é desenvolvido por Matheus Iannaccone de forma independente. Não é uma ferramenta oficial da Facens, não possui vínculo institucional com ela e não representa outras instituições de ensino. Para dúvidas sobre as regras da sua instituição, consulte os canais oficiais dela.</p>
+    <p><strong>Versão do CMU</strong> — V3.1.3.</p>
 
   </section>
   </main>
