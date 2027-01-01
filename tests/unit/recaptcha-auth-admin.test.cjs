@@ -38,13 +38,16 @@ test("consulta por padrão e omite os campos sensíveis da resposta", async () =
   assert.deepEqual(requests.map(request => request.method), ["GET"]);
   assert.equal(requests[0].headers["x-goog-user-project"], project);
   assert.equal(JSON.parse(output[0]).modo, "Não configurado");
+  assert.deepEqual(JSON.parse(output[0]).managedRules, [{ action: "BLOCK", endScore: 0.5 }]);
   assert.doesNotMatch(output.join("\n"), /marcador-que-nao-deve-aparecer|credencial-sintetica/);
 });
 
 test("ajuda e entradas inválidas não solicitam credenciais", async () => {
   const deps = { token: () => assert.fail("Acesso indevido"), print: () => {} };
   await run(["--ajuda"], deps);
-  for (const invalid of [[], ["--projeto", "../outro"], [...args, "--modo", "audit"], [...args, "--modo", "OFF", "--sim"]]) {
+  for (const invalid of [[], ["--projeto", "../outro"], [...args, "--modo", "audit"], [...args, "--modo", "OFF", "--sim"],
+    [...args, "--bloquear-ate", "0.6"], [...args, "--modo", "AUDIT", "--bloquear-ate", "0.65"],
+    [...args, "--modo", "AUDIT", "--bloquear-ate", "0,6"]]) {
     await assert.rejects(run(invalid, deps), /Uso:/);
   }
 });
@@ -53,7 +56,7 @@ for (const mode of ["AUDIT", "ENFORCE", "OFF"]) {
   test(`confirma o destino e envia somente o campo do modo ${mode}`, async () => {
     const { config, requests, output, deps } = fixture(mode === "OFF" ? "AUDIT" : "OFF");
     deps.approve = async expected => {
-      assert.equal(expected, `${project} ${mode}`);
+      assert.equal(expected, `${project} ${mode} [{"action":"BLOCK","endScore":0.5}]`);
       assert.equal(requests.length, 1);
       return true;
     };
@@ -101,4 +104,66 @@ test("falha no PATCH não é repetida e a resposta de erro fica privada", async 
   };
   await assert.rejects(run([...args, "--modo", "AUDIT"], deps), { message: "Identity Platform retornou HTTP 403 no PATCH. Confira API, projeto e permissões." });
   assert.deepEqual(requests.map(request => request.method), ["GET", "GET", "PATCH"]);
+});
+
+test("configura AUDIT com bloqueio até 0,6 e depois permite ativar somente ENFORCE", async () => {
+  const { config, deps, requests } = fixture(undefined);
+  delete config.recaptchaConfig.managedRules;
+  deps.approve = async expected => {
+    assert.equal(expected, `${project} AUDIT [{"action":"BLOCK","endScore":0.6}]`);
+    return true;
+  };
+  await run([...args, "--modo", "AUDIT", "--bloquear-ate", "0.6"], deps);
+  const patch = requests.find(request => request.method === "PATCH");
+  assert.equal(new URL(patch.url).searchParams.get("updateMask"), "recaptchaConfig.emailPasswordEnforcementState,recaptchaConfig.managedRules");
+  assert.deepEqual(JSON.parse(patch.body), {
+    recaptchaConfig: { emailPasswordEnforcementState: "AUDIT", managedRules: [{ action: "BLOCK", endScore: 0.6 }] },
+  });
+  deps.approve = async expected => {
+    assert.equal(expected, `${project} ENFORCE [{"action":"BLOCK","endScore":0.6}]`);
+    return true;
+  };
+  await run([...args, "--modo", "ENFORCE"], deps);
+  assert.deepEqual(JSON.parse(requests.filter(request => request.method === "PATCH").at(-1).body), {
+    recaptchaConfig: { emailPasswordEnforcementState: "ENFORCE" },
+  });
+});
+
+test("permite restaurar a lista vazia sem regravar o modo, após confirmação", async () => {
+  const { deps, requests } = fixture("OFF");
+  deps.approve = async expected => expected === `${project} OFF sem-regra`;
+  await run([...args, "--modo", "OFF", "--bloquear-ate", "nenhuma"], deps);
+  assert.equal(new URL(requests[2].url).searchParams.get("updateMask"), "recaptchaConfig.managedRules");
+  assert.deepEqual(JSON.parse(requests[2].body), { recaptchaConfig: { managedRules: [] } });
+});
+
+test("recusa alteração da lista compartilhada quando a proteção de telefone está ativa", async () => {
+  for (const configChange of [{ phoneEnforcementState: "AUDIT", useSmsBotScore: true }, { useSmsTollFraudProtection: true }]) {
+    const { config, deps, requests } = fixture("AUDIT");
+    Object.assign(config.recaptchaConfig, configChange);
+    await assert.rejects(run([...args, "--modo", "AUDIT", "--bloquear-ate", "0.6"], deps), /compartilhada/);
+    assert.deepEqual(requests.map(request => request.method), ["GET"]);
+  }
+});
+
+test("preserva política com múltiplos intervalos e exige confirmação para substituir regra única", async () => {
+  const multiple = fixture("AUDIT");
+  multiple.config.recaptchaConfig.managedRules.push({ action: "BLOCK", endScore: 0.6 });
+  await assert.rejects(run([...args, "--modo", "AUDIT", "--bloquear-ate", "0.7"], multiple.deps), /outros intervalos/);
+  assert.equal(multiple.requests.length, 1);
+  const single = fixture("AUDIT");
+  single.deps.approve = async () => false;
+  await assert.rejects(run([...args, "--modo", "AUDIT", "--bloquear-ate", "0.6"], single.deps), /cancelada/);
+  assert.equal(single.requests.length, 1);
+  assert.equal(single.config.recaptchaConfig.managedRules[0].endScore, 0.5);
+});
+
+test("detecta alteração concorrente do score mesmo quando o modo permanece igual", async () => {
+  const { config, deps, requests } = fixture("AUDIT");
+  deps.approve = async () => {
+    config.recaptchaConfig.managedRules[0].endScore = 0.4;
+    return true;
+  };
+  await assert.rejects(run([...args, "--modo", "AUDIT", "--bloquear-ate", "0.6"], deps), /configuração mudou/);
+  assert.deepEqual(requests.map(request => request.method), ["GET", "GET"]);
 });
