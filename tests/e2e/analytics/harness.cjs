@@ -92,7 +92,6 @@ const test = base.extend({
     }
     await context.addInitScript(() => {
       try { localStorage.setItem("cmu_analytics_notice_dismissed", "true"); } catch { /* about:blank has no storage */ }
-      window.grecaptcha = { ready: callback => callback(), execute: async () => "CMU_PRIVATE_RECAPTCHA_CANARY" };
     });
     page.on("pageerror", error => errors.push(error.message));
     context.on("page", other => other.on("pageerror", error => errors.push(error.message)));
@@ -141,6 +140,9 @@ const test = base.extend({
         let source = await response.text();
         for (const kind of ["auth", "firestore", "analytics"]) source = source.replaceAll(`${SDK}firebase-${kind}.js`, `/__analytics_e2e__/${kind}.js`);
         await route.fulfill({ response, body: source });
+      } else if (url.pathname.endsWith("/verifyRecaptcha") ||
+        (["www.google.com", "www.recaptcha.net"].includes(url.hostname) && url.pathname.includes("recaptcha"))) {
+        forbidden.push(url.origin + url.pathname); await route.abort();
       } else if (local) {
         if (![5000, 5001, 8080, 9099].includes(Number(url.port))) {
           forbidden.push(url.origin); await route.abort();
@@ -148,8 +150,6 @@ const test = base.extend({
       } else if (request.method() === "GET" &&
         ["www.gstatic.com", "www.googletagmanager.com", "fonts.googleapis.com", "fonts.gstatic.com"].includes(url.hostname)) {
         await route.continue();
-      } else if (["www.google.com", "www.recaptcha.net"].includes(url.hostname) && url.pathname.includes("recaptcha")) {
-        await route.fulfill({ contentType: "text/javascript", body: "/* reCAPTCHA simulated locally */" });
       } else if (url.hostname === "pagead2.googlesyndication.com" && url.pathname === "/pagead/js/adsbygoogle.js") {
         // Existing independent advertising script is outside the Analytics audit.
         await route.fulfill({ contentType: "text/javascript", body: "/* ads disabled in E2E */" });

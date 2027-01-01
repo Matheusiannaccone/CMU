@@ -101,9 +101,6 @@ function loadFunctions(overrides = {}) {
     "firebase-functions/firestore": {
       onDocumentDeleted: (_options, handler) => handler,
     },
-    "firebase-functions/params": {
-      defineSecret: () => ({ value: () => "test-secret" }),
-    },
     "firebase-admin/firestore": {
       FieldValue: { serverTimestamp: () => "server-timestamp", increment: amount => amount },
     },
@@ -120,7 +117,6 @@ function loadFunctions(overrides = {}) {
     } : Date,
     console: { log() {}, warn() {}, error() {} },
     exports: {},
-    fetch: async () => ({ json: async () => ({ success: true, action: "test", score: 1 }) }),
     process: { env: overrides.env ?? {} },
     require(name) {
       assert.ok(modules[name], `unexpected module: ${name}`);
@@ -149,7 +145,7 @@ test("App Check usa opções nativas independentes e dispensa tokens no emulador
   assert.equal(academic.syncEmail.options.enforceAppCheck, false);
   assert.equal(profile.syncEmail.options.enforceAppCheck, true);
   assert.equal(emulated.syncEmail.options.enforceAppCheck, false);
-  assert.equal(handlers.verifyRecaptcha.options.enforceAppCheck, undefined);
+  assert.equal(handlers.verifyRecaptcha, undefined);
 });
 
 for (const [now, current, previous, future] of [

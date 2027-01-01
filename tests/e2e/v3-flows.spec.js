@@ -669,6 +669,47 @@ test("confirma novo e-mail antes da sincronização e recupera o acesso pelo nov
   await expect(auth.getUser(user.uid)).rejects.toMatchObject({ code: "auth/user-not-found" });
 });
 
+test("recupera a senha pelo SDK emulado e altera a senha no perfil com reautenticação", async ({ page, cleanupUids }) => {
+  const credentials = uniqueCredentials("senha");
+  const user = await createUser(credentials);
+  cleanupUids.push(user.uid);
+
+  await page.goto("/login.html");
+  await page.evaluate(async email => {
+    const { auth } = await import("/firebase/auth.js");
+    const { sendPasswordResetEmail } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js");
+    await sendPasswordResetEmail(auth, email);
+  }, credentials.email);
+  const codesUrl = `${AUTH_EMULATOR_URL}/emulator/v1/projects/${PROJECT_ID}/oobCodes`;
+  assertLocalUrl(codesUrl);
+  const code = await poll(async () => {
+    const response = await fetch(codesUrl);
+    const { oobCodes } = await response.json();
+    return oobCodes.find(entry => entry.requestType === "PASSWORD_RESET" && entry.email === credentials.email);
+  });
+  const recoveredPassword = "CmuE2e!SenhaRecuperada";
+  await page.evaluate(async ({ oobCode, password }) => {
+    const { auth } = await import("/firebase/auth.js");
+    const { confirmPasswordReset } = await import("https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js");
+    await confirmPasswordReset(auth, oobCode, password);
+  }, { oobCode: code.oobCode, password: recoveredPassword });
+  await login(page, credentials.email, recoveredPassword);
+  await page.goto("/usuario.html");
+  await expect(page.locator("#nomeUsuario")).toHaveValue("Usuário");
+  await page.locator("#alterarSenhaBtn").click();
+  await page.locator("#senhaAtual").fill(recoveredPassword);
+  const newPassword = "CmuE2e!SenhaAlterada";
+  const messages = [];
+  page.on("dialog", async dialog => {
+    messages.push(dialog.message());
+    await dialog.accept(dialog.type() === "prompt" ? newPassword : undefined);
+  });
+  await page.locator("#confirmarReauthBtn").click();
+  await expect.poll(() => messages.includes("Senha atualizada com sucesso!")).toBe(true);
+  await expect(signInWithPassword(credentials.email, recoveredPassword)).rejects.toThrow(/Falha no Auth Emulator/);
+  await expect(signInWithPassword(credentials.email, newPassword)).resolves.toHaveProperty("localId", user.uid);
+});
+
 test("bloqueia a exclusão direta do perfil pelo usuário", async ({ cleanupUids }) => {
   const credentials = uniqueCredentials("delete-direto");
   const user = await createUser(credentials);

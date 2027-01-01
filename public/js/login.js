@@ -1,9 +1,7 @@
 // js/login.js
 import { auth } from "../firebase/auth.js";
-import { functions } from "../firebase/functions.js";
 import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
-import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { nativeRecaptchaErrorMessage, verifyRecaptchaAttempt } from "./recaptcha.js";
+import { nativeRecaptchaErrorMessage } from "./recaptcha.js";
 import { operationDuration, trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { completionPage, syncEmail } from "./accountProfile.js";
 
@@ -13,8 +11,6 @@ const loginBtn = document.getElementById("loginBtn");
 const loginForm = document.getElementById("loginForm");
 const message = document.getElementById("message");
 let loginCompleted = false;
-
-const SITE_KEY = "6Lc0Vz8sAAAAAOUH3njQ74YzthLcezzX1K_y4gi8";
 
 trackAuthFormStart(loginForm, "login_start");
 
@@ -33,13 +29,9 @@ loginForm.addEventListener("submit", async (event) => {
   }
 
   loginBtn.disabled = true;
-  let authenticating = false;
+  let authenticating = true;
 
   try {
-    const verifyRecaptcha = httpsCallable(functions, 'verifyRecaptcha');
-    await verifyRecaptchaAttempt(SITE_KEY, "login", verifyRecaptcha);
-
-    authenticating = true;
     await signInWithEmailAndPassword(auth, email, password);
     authenticating = false;
     loginCompleted = true;

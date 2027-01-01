@@ -2,7 +2,6 @@
 const { onRequest, onCall, HttpsError } = require("firebase-functions/v2/https");
 const functions = require("firebase-functions/v1");
 const { onDocumentDeleted } = require("firebase-functions/firestore");
-const { defineSecret } = require("firebase-functions/params");
 const { FieldValue } = require("firebase-admin/firestore");
 const admin = require("firebase-admin");
 const { saveSemesterGrades } = require("./semesterGrades");
@@ -26,8 +25,6 @@ exports.saveSemesterGrades = onCall(
   request => saveSemesterGrades(db, request)
 );
 
-
-const RECAPTCHA_SECRET = defineSecret("RECAPTCHA_SECRET");
 
 // Centraliza a criação e serializa as alterações de quantidade por usuário.
 const MAX_SEMESTERS = 20;
@@ -106,62 +103,6 @@ exports.createSemester = onCall(
     });
   }
 );
-
-// Verificação do reCAPTCHA v3
-exports.verifyRecaptcha = onCall(
-  { 
-    secrets: [RECAPTCHA_SECRET],
-    region: "southamerica-east1"
-  }, 
-  async (request) => {
-  const { token, action } = request.data;
-
-  if (isFunctionsEmulator) {
-    return {
-      success: true,
-      score: 1,
-    };
-  }
-
-  const response = await fetch(
-    "https://www.google.com/recaptcha/api/siteverify",
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: `secret=${RECAPTCHA_SECRET.value()}&response=${token}`,
-    }
-  );
-
-  const result = await response.json();
-
-  if (!result.success) {
-    throw new HttpsError(
-      "permission-denied",
-      "Falha na verificação do reCAPTCHA"
-    );
-  }
-
-  if (result.action !== action ) {
-    throw new HttpsError(
-      "permission-denied",
-      "Ação inválida"
-    );
-  }
-
-  if (result.score < 0.7) {
-    throw new HttpsError(
-      "permission-denied",
-      "Atividade suspeita detectada"
-    );
-  }
-
-  return {
-    success: true,
-    score: result.score
-  }
-});
 
 exports.syncEmail = onCall({
   region: "southamerica-east1",

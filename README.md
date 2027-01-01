@@ -226,11 +226,12 @@ CMU/
 As Firebase Cloud Functions mantêm operações que não devem depender apenas do cliente, incluindo:
 
 - resolução do semestre único;
-- validação do reCAPTCHA;
 - sincronização segura do e-mail;
 - criação de dados privados da conta;
 - exclusão de conta;
 - exclusão dos dados associados.
+
+O Firebase Auth aplica a proteção do reCAPTCHA Enterprise no cadastro e no login via Identity Platform. Consulte o [roteiro de publicação e retirada do verificador legado](Docs/CMU-Retirada-VerifyRecaptcha.md).
 
 As regras do Firestore controlam o acesso aos dados e preservam o fluxo especial das contas com `multiSemester`.
 

@@ -1,19 +1,15 @@
 // js/cadastro.js
 import { auth } from "../firebase/auth.js";
 import { db } from "../firebase/firestore.js";
-import { functions } from "../firebase/functions.js";
 import { createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
 import { doc, getDocFromServer } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
-import { httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-functions.js";
-import { nativeRecaptchaErrorMessage, verifyRecaptchaAttempt } from "./recaptcha.js";
+import { nativeRecaptchaErrorMessage } from "./recaptcha.js";
 import { trackAuthFormStart, trackEvent, trackOperationFailure } from "../firebase/analytics.js";
 import { completeProfile } from "./accountProfile.js";
 
 const registerBtn = document.getElementById("registerBtn");
 const cadastroForm = document.getElementById("cadastroForm");
 const msg = document.getElementById("cadastroMessage");
-
-const SITE_KEY = "6Lc0Vz8sAAAAAOUH3njQ74YzthLcezzX1K_y4gi8";
 
 const areaSelect = document.getElementById("area");
 const cursoSelect = document.getElementById("curso");
@@ -171,8 +167,6 @@ cadastroForm.addEventListener("submit", async (event) => {
 
   try {
     if (!recoveryUser) {
-      const verifyRecaptcha = httpsCallable(functions, 'verifyRecaptcha');
-      await verifyRecaptchaAttempt(SITE_KEY, "signup", verifyRecaptcha);
       failureStage = "account_creation";
       recoveryUser = (await createUserWithEmailAndPassword(auth, email, senha)).user;
     }

@@ -162,6 +162,9 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
   // Faults are injected at the SDK boundary; real UI and error handlers run.
   await a.fault("createUserWithEmailAndPassword", "auth/email-already-in-use");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "account_creation" });
+  await a.fault("createUserWithEmailAndPassword", "auth/invalid-recaptcha-token");
+  await a.one("recaptcha_failure", () => page.locator("#registerBtn").click(), { operation: "signup", failure_type: "rejected" });
+  await expect(page.locator("#cadastroMessage")).toContainText("Não foi possível concluir a verificação de segurança.");
   await a.fault("runTransaction", "permission-denied");
   await a.one("sign_up_failure", () => page.locator("#registerBtn").click(), { failure_stage: "profile_creation" });
   // Account exists after the injected profile failure. Remove only this synthetic account.
@@ -267,38 +270,23 @@ test("usuário 1 — jornada histórica, falhas e privacidade", async ({ page, c
     if (failure) await a.wait("network_failure", beforeNetwork + 1);
     else expect(a.count("network_failure")).toBe(beforeNetwork);
   }
-  await context.route("**/southamerica-east1/verifyRecaptcha", route => route.fulfill({
-    status: route.request().method() === "OPTIONS" ? 204 : 200,
-    ...(route.request().method() === "OPTIONS" ? {} : { json: { result: { success: true } } }),
-    headers: {
-      "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "authorization, content-type, x-firebase-appcheck",
-    },
-  }));
   await context.setOffline(true);
   try {
     await a.fault("signInWithEmailAndPassword", "auth/network-request-failed");
     await a.one("network_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type: "offline" }, false);
   } finally {
     await context.setOffline(false);
-    await context.unroute("**/southamerica-east1/verifyRecaptcha");
   }
-  // Exercise the real reCAPTCHA wrapper through each form's submission.
-  for (const [code, failure_type] of [["permission-denied", "rejected"], ["deadline-exceeded", "timeout"], ["unavailable", "unavailable"], ["internal", "unknown"]]) {
-    await context.route("**/southamerica-east1/verifyRecaptcha", route => route.fulfill({
-      status: route.request().method() === "OPTIONS" ? 204 : 200,
-      ...(route.request().method() === "OPTIONS" ? {} : { json: { error: { status: code.toUpperCase().replaceAll("-", "_"), message: "CMU_PRIVATE_ERROR_CANARY" } } }),
-      headers: {
-        "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, content-type, x-firebase-appcheck",
-      },
-    }));
+  for (const [code, failure_type] of [
+    ["auth/invalid-recaptcha-token", "rejected"], ["auth/invalid-recaptcha-action", "rejected"],
+    ["auth/missing-recaptcha-token", "unavailable"], ["auth/recaptcha-not-enabled", "unavailable"],
+  ]) {
+    const attempts = a.sdkEvents.filter(event => event.name === "login_attempt").length;
+    await a.fault("signInWithEmailAndPassword", code);
     await a.one("recaptcha_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type });
-    await context.unroute("**/southamerica-east1/verifyRecaptcha");
+    await expect(page.locator("#message")).toContainText("Não foi possível concluir a verificação de segurança.");
+    expect(a.sdkEvents.filter(event => event.name === "login_attempt")).toHaveLength(attempts + 1);
   }
-  await a.fault("signInWithEmailAndPassword", "auth/invalid-recaptcha-token");
-  await a.one("recaptcha_failure", () => page.locator("#loginBtn").click(), { operation: "login", failure_type: "rejected" });
-  await expect(page.locator("#message")).toContainText("Não foi possível concluir a verificação de segurança.");
   await loginSuccessfully(page, a);
   await a.goto("/rota-inexistente?email=CMU_PRIVATE_NAME_CANARY#segredo");
   const beforeNavigation = a.count("navigation_click");
